@@ -97,5 +97,14 @@ def run_lora_train(
     if dry_run:
         return run_dir
 
-    subprocess.run(cmd, check=True)
+    train_log = run_dir / "train.log"
+    with train_log.open("w", encoding="utf-8") as lf:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            lf.write(line)
+        rc = proc.wait()
+    if rc != 0:
+        raise subprocess.CalledProcessError(rc, cmd)
     return run_dir

@@ -10,6 +10,7 @@ from core.eval.runner import run_eval
 from core.export.fuse import fuse_and_quantize
 from core.export.publish import publish_model
 from core.quality.split import filter_and_split
+from core.registry.dashboard import generate_dashboard
 from core.registry.ledger import write_leaderboard
 from core.teacher.generator import generate_dataset
 from core.train.runner import run_lora_train
@@ -70,6 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pub.add_argument("--repo-id", default=None)
 
     sub.add_parser("leaderboard", help="Regenerate registry/LEADERBOARD.md")
+
+    p_dash = sub.add_parser("dashboard", help="Generate interactive HTML dashboard for a project")
+    p_dash.add_argument("--project", required=True)
     return parser
 
 
@@ -98,6 +102,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res.get("passed") else 1
     elif args.cmd == "publish":
         publish_model(project, args.run, repo_id_override=args.repo_id)
+    elif args.cmd == "dashboard":
+        out = generate_dashboard(project)
+        print(f"[dashboard] wrote {out}")
     return 0
 
 

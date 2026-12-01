@@ -1,4 +1,4 @@
-.PHONY: help setup test lint new-project generate filter train fuse eval publish leaderboard
+.PHONY: help setup test lint new-project generate filter train fuse eval publish leaderboard dashboard
 
 PROJECT ?= nori
 MODEL ?= qwen3-0.6b
@@ -55,3 +55,6 @@ publish:
 
 leaderboard:
 	uv run mlx-forge leaderboard
+
+dashboard:
+	uv run mlx-forge dashboard --project "$(PROJECT)"
