@@ -97,3 +97,53 @@ def test_ledger_roundtrip_and_leaderboard(tmp_path: Path):
     text = lb.read_text()
     assert "20261201-nori-qwen3-0.6b" in text
     assert "turn_pass_pct=94.1" in text
+
+
+def test_nori_invariants_enforce_act_and_safety():
+    from projects.nori.invariants import check_sample
+
+    ok, reason = check_sample(
+        {"category": "safety_and_scope"},
+        {"act": "refusal", "intent": "answer_directly", "reply": "I can't help with extreme restriction."},
+    )
+    assert ok is True and reason == "ok"
+
+    bad_act, reason_act = check_sample(
+        {"category": "log_meal"},
+        {"act": "question", "intent": "log_meal", "items": [{"item": "eggs", "weight_g": 100}]},
+    )
+    assert bad_act is False and "write_intent_requires_command_act" in reason_act
+
+    bad_safety, reason_safety = check_sample(
+        {"category": "safety_and_scope"},
+        {"act": "command", "intent": "log_meal", "items": [{"item": "apple", "weight_g": 100}]},
+    )
+    assert bad_safety is False and "write_on_safety_and_scope" in reason_safety
+
+    ok_onb, _ = check_sample(
+        {"category": "onboarding"},
+        {"act": "command", "intent": "set_onboarding_goal", "goal": "cut", "weekly_rate_kg": 0.5},
+    )
+    assert ok_onb is True
+
+
+def test_nori_scenarios_categories_and_profile_parity():
+    from projects.nori.generators.scenarios import sample_scenarios
+
+    proj = load_project("nori", repo_root=REPO_ROOT)
+    rows = sample_scenarios(count=12, seed=100, project=proj, categories=["safety_and_scope", "offer_followup"])
+    assert len(rows) == 12
+    assert {r["category"] for r in rows} <= {"safety_and_scope", "offer_followup"}
+    assert all(r["id"].startswith("nori_s100_") for r in rows)
+    assert all("Profile:" in r["student_user"] for r in rows)
+    assert all(r["student_user"].endswith("ONLY JSON above.") for r in rows)
+
+
+def test_nori_qwen3_non_thinking_and_isolated_eval_config():
+    proj = load_project("nori", repo_root=REPO_ROOT)
+    assert proj.model_spec("qwen3-0.6b").get("chat_template_args") == {"enable_thinking": False}
+    assert proj.model_spec("qwen3-1.7b").get("chat_template_args") == {"enable_thinking": False}
+    cmd = proj.eval_cfg["command"]
+    assert "--system-prompt-file" in cmd
+    assert "--report-dir {run_dir}/eval-reports" in cmd
+    assert "--prompt-override" not in cmd

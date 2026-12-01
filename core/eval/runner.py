@@ -41,7 +41,15 @@ def run_eval(project: ProjectConfig, run_id: str) -> dict[str, Any]:
         raise ValueError(f"No eval.command configured in {project.root / 'project.yaml'}")
     cwd = project.resolve_path(project.eval_cfg.get("cwd", "."))
 
-    with serve_mlx_model(fused_dir) as (base_url, _port):
+    model_alias = meta.get("model_alias")
+    model_spec = project.models.get(model_alias, {}) if model_alias else {}
+    chat_template_args = (
+        meta.get("chat_template_args")
+        or model_spec.get("chat_template_args")
+        or project.eval_cfg.get("chat_template_args")
+    )
+
+    with serve_mlx_model(fused_dir, chat_template_args=chat_template_args) as (base_url, _port):
         formatted = cmd_template.format(
             base_url=base_url,
             model=str(fused_dir),

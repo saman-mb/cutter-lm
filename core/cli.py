@@ -39,6 +39,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_gen.add_argument("--count", type=int, default=4000)
     p_gen.add_argument("--seed", type=int, default=42)
     p_gen.add_argument("--workers", type=int, default=4)
+    p_gen.add_argument(
+        "--categories",
+        default=None,
+        help="Optional comma-separated scenario categories for targeted top-up",
+    )
 
     p_flt = sub.add_parser("filter", help="Validate, leakage-check, deduplicate, and split dataset")
     p_flt.add_argument("--project", required=True)
@@ -80,7 +85,8 @@ def main(argv: list[str] | None = None) -> int:
 
     project = load_project(args.project)
     if args.cmd == "generate":
-        generate_dataset(project, count=args.count, seed=args.seed, workers=args.workers)
+        cats = [c.strip() for c in args.categories.split(",") if c.strip()] if args.categories else None
+        generate_dataset(project, count=args.count, seed=args.seed, workers=args.workers, categories=cats)
     elif args.cmd == "filter":
         filter_and_split(project, seed=args.seed)
     elif args.cmd == "train":

@@ -74,9 +74,24 @@ def run_lora_train(
         "adapter_dir": str(adapter_dir),
         "lora_config": str(cfg_path),
     }
+    chat_template_args = spec.get("chat_template_args") or project.raw.get("train", {}).get("chat_template_args")
+    if chat_template_args:
+        meta["chat_template_args"] = chat_template_args
     (run_dir / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
 
-    cmd = [sys.executable, "-m", "mlx_lm", "lora", "--config", str(cfg_path)]
+    if chat_template_args:
+        cmd = [
+            sys.executable,
+            "-m",
+            "core.train.lora_entry",
+            "--chat-template-args",
+            json.dumps(chat_template_args),
+            "--",
+            "--config",
+            str(cfg_path),
+        ]
+    else:
+        cmd = [sys.executable, "-m", "mlx_lm", "lora", "--config", str(cfg_path)]
     print(f"[train] run_id={run_id}")
     print(f"[train] cmd: {' '.join(cmd)}")
     if dry_run:

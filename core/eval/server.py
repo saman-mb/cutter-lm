@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import socket
 import subprocess
 import sys
@@ -9,6 +10,7 @@ import urllib.request
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 
 def _free_port() -> int:
@@ -23,6 +25,7 @@ def serve_mlx_model(
     *,
     port: int | None = None,
     startup_timeout: float = 90.0,
+    chat_template_args: dict[str, Any] | None = None,
 ) -> Iterator[tuple[str, int]]:
     """Start an ephemeral OpenAI-compatible `mlx_lm.server` and tear it down on exit."""
     bind_port = port or _free_port()
@@ -39,6 +42,8 @@ def serve_mlx_model(
         "--port",
         str(bind_port),
     ]
+    if chat_template_args:
+        cmd.extend(["--chat-template-args", json.dumps(chat_template_args)])
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     try:
         deadline = time.monotonic() + startup_timeout

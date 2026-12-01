@@ -31,8 +31,11 @@ def generate_dataset(
     seed: int = 42,
     workers: int = 4,
     resume: bool = True,
+    categories: list[str] | None = None,
 ) -> Path:
     """Generate synthetic training JSONL via a local teacher with checkpointing."""
+    import inspect
+
     project.data_dir.mkdir(parents=True, exist_ok=True)
     out_path = project.data_dir / "raw.jsonl"
 
@@ -47,7 +50,14 @@ def generate_dataset(
                 continue
 
     mod = _load_scenario_module(project)
-    scenarios: list[dict[str, Any]] = mod.sample_scenarios(count=count, seed=seed, project=project)
+    sig = inspect.signature(mod.sample_scenarios)
+    if categories and "categories" in sig.parameters:
+        scenarios = mod.sample_scenarios(count=count, seed=seed, project=project, categories=categories)
+    else:
+        scenarios = mod.sample_scenarios(count=count, seed=seed, project=project)
+        if categories:
+            allowed = set(categories)
+            scenarios = [s for s in scenarios if s.get("category") in allowed]
     pending = [s for s in scenarios if s["id"] not in seen_ids]
 
     if not pending:

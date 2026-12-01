@@ -3,6 +3,8 @@
 PROJECT ?= nori
 MODEL ?= qwen3-0.6b
 N ?= 4000
+SEED ?= 42
+CATEGORIES ?=
 RUN ?= latest
 PRESET ?=
 
@@ -34,7 +36,7 @@ new-project:
 	uv run mlx-forge new-project "$(NAME)"
 
 generate:
-	uv run mlx-forge generate --project "$(PROJECT)" --count "$(N)"
+	uv run mlx-forge generate --project "$(PROJECT)" --count "$(N)" --seed "$(SEED)" $(if $(CATEGORIES),--categories "$(CATEGORIES)",)
 
 filter:
 	uv run mlx-forge filter --project "$(PROJECT)"

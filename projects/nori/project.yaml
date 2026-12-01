@@ -4,9 +4,13 @@ models:
   qwen3-0.6b:
     base_model: Qwen/Qwen3-0.6B
     preset: lora_0.6b_bf16
+    chat_template_args:
+      enable_thinking: false
   qwen3-1.7b:
     base_model: Qwen/Qwen3-1.7B
     preset: lora_1.7b_bf16
+    chat_template_args:
+      enable_thinking: false
   qwen2.5-3b:
     base_model: Qwen/Qwen2.5-3B-Instruct
     preset: lora_3b_4b_bf16
@@ -35,7 +39,8 @@ eval:
     python3 evals/run_evals.py
     --base-url {base_url}
     --model {model}
-    --prompt-override {project_root}/prompts/student_system.txt
+    --system-prompt-file {project_root}/prompts/student_system.txt
+    --report-dir {run_dir}/eval-reports
   leakage_paths:
     - /Users/saman/dev/nori/evals/cases/*.json
   leakage_jaccard_threshold: 0.8
