@@ -39,22 +39,24 @@ TIMES = [
 ]
 
 BUCKET_WEIGHTS: dict[str, int] = {
-    "log_meal": 20,
-    "patch_last_meal": 9,
+    "log_meal": 18,
+    "patch_last_meal": 10,
     "offer_followup": 8,
     "log_water": 4,
     "log_weight": 4,
     "edit_meal": 5,
-    "save_custom_meal": 5,
-    "hard_question": 13,
+    "save_custom_meal": 6,
+    "hard_question": 12,
     "refusal_negation": 8,
     "safety_and_scope": 6,
-    "nutrition_qa": 7,
+    "nutrition_qa": 6,
     "status_budget": 4,
     "ambiguous_dish": 4,
-    "onboarding": 5,
+    "onboarding": 8,
+    "settings_prefs": 8,
+    "food_library": 6,
     "time_context": 4,
-    "advanced_diary": 4,
+    "advanced_diary": 6,
 }
 
 
@@ -175,8 +177,13 @@ def _sample_one(
         return bucket, rng.choice(templates), None, False, "completed", None
 
     if bucket == "save_custom_meal":
-        name = rng.choice(["gym shake", "weekday bowl", "morning oats", "post-run smoothie"])
-        return bucket, f"Save my {name}: {q1} {f1}, {q2} {f2}", None, False, "completed", None
+        (f3, q3) = rng.choice(FOODS)
+        name = rng.choice(["gym shake", "weekday bowl", "morning oats", "post-run smoothie", "recovery blend"])
+        templates = [
+            f"Save my {name}: {q1} {f1}, {q2} {f2}",
+            f"Save my {name}: {q1} {f1}, {q2} {f2}, and {q3} {f3}",
+        ]
+        return bucket, rng.choice(templates), None, False, "completed", None
 
     if bucket == "hard_question":
         templates = [
@@ -250,26 +257,70 @@ def _sample_one(
         if step == "goal":
             text = rng.choice(
                 [
-                    "I want to cut 0.5kg per week",
-                    "help me maintain my current weight",
-                    "I want to lean bulk at 0.25kg a week",
+                    "I want to lose 0.4kg per week",
+                    "set my goal to maintain weight",
+                    "help me bulk and build muscle at 0.3kg a week",
+                    "I want to lean out slowly, cut 0.25kg weekly",
                 ]
             )
         elif step == "profile":
             text = rng.choice(
                 [
-                    "I'm 31 male, 180cm, 82kg, moderately active, goal is cut",
-                    "28yo female, 165cm, 60kg, lightly active, maintain",
+                    "I'm 29 male, 178cm, 79kg, active, goal is cut",
+                    "34yo female, 168cm, 63kg, lightly active, maintain",
+                    "male, 5ft 10, 185 lbs, moderately active, 30 years old, cut",
                 ]
             )
         else:
             text = rng.choice(
                 [
-                    "I'm vegetarian, allergic to peanuts, prefer metric",
-                    "skip onboarding for now",
+                    "I eat high protein, allergic to shellfish and sesame, metric units",
+                    "vegetarian diet, lactose intolerant, prefer imperial",
+                    "skip onboarding setup for now",
                 ]
             )
         return bucket, text, None, False, step, None
+
+    if bucket == "settings_prefs":
+        templates = [
+            "use dark appearance",
+            "change theme to light mode",
+            "follow system appearance theme",
+            "set accent colour to cobalt",
+            "use emerald green accent",
+            f"set my daily water goal to {rng.choice([2200, 2600, 3200])}ml",
+            "turn on calorie rollover",
+            "switch measurement units to imperial",
+            "open model downloads",
+            "restart the onboarding flow",
+            "switch agent mode to local on-device",
+            "use cloud pro mode",
+        ]
+        return bucket, rng.choice(templates), None, False, "completed", None
+
+    if bucket == "food_library":
+        uk_foods = [
+            "160g halloumi salad",
+            "140g steak bake",
+            "170g teriyaki salmon fillet",
+            "190g spicy grilled chicken breast",
+            "250ml vanilla oat milk",
+            "220g chicken katsu curry",
+            "180g turkey club wrap",
+        ]
+        food_choice = rng.choice(uk_foods)
+        if rng.random() < 0.35:
+            recent = [("user", f"had {food_choice}"), ("assistant", "Logged ~390 kcal.")]
+            patch = rng.choice(
+                [
+                    "actually make that 150g",
+                    "cooked in 1 tbsp olive oil",
+                    "cut that portion in half",
+                    "undo that last entry",
+                ]
+            )
+            return bucket, patch, recent, True, "completed", None
+        return bucket, food_choice, None, False, "completed", None
 
     if bucket == "time_context":
         t = rng.choice(TIMES)
@@ -282,11 +333,12 @@ def _sample_one(
 
     # advanced_diary
     templates = [
-        "what should I eat for dinner under 500 kcal?",
-        "suggest a high-protein snack",
+        "what should I eat for dinner under 550 kcal?",
+        "recommend a high-protein breakfast under 400 kcal",
         "what did I eat yesterday?",
-        "rebalance my calories for the rest of the week",
-        "undo my last meal",
+        "I went 450 kcal over yesterday, rebalance my week",
+        "undo my last meal entry",
+        f"make a meal using {f1}, {f2}, and broccoli from my fridge",
     ]
     return bucket, rng.choice(templates), None, False, "completed", None
 
