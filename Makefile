@@ -1,0 +1,55 @@
+.PHONY: help setup test lint new-project generate filter train fuse eval publish leaderboard
+
+PROJECT ?= nori
+MODEL ?= qwen3-0.6b
+N ?= 4000
+RUN ?= latest
+PRESET ?=
+
+help:
+	@echo "mlx-forge — Apple Silicon MLX Fine-Tuning Monorepo"
+	@echo ""
+	@echo "  make setup                                  Install uv env + MLX dependencies"
+	@echo "  make test                                   Run core unit tests (leakage, validation, split, ledger)"
+	@echo "  make new-project NAME=<foo>                 Scaffold projects/<foo> from projects/_template"
+	@echo "  make generate PROJECT=nori N=4000           Generate synthetic training data via local teacher"
+	@echo "  make filter   PROJECT=nori                  Validate schema/invariants, check eval leakage, split train/valid"
+	@echo "  make train    PROJECT=nori MODEL=qwen3-0.6b Run BF16 LoRA fine-tune via mlx_lm.lora"
+	@echo "  make fuse     PROJECT=nori RUN=<run-id>     Fuse LoRA adapter + quantize to 4-bit MLX + SHA-256 manifest"
+	@echo "  make eval     PROJECT=nori RUN=<run-id>     Serve fused model via mlx_lm.server & run project eval suite"
+	@echo "  make publish  PROJECT=nori RUN=<run-id>     Upload fused model to configured HF repo / destination"
+	@echo "  make leaderboard                            Regenerate registry/LEADERBOARD.md from registry/runs.jsonl"
+
+setup:
+	uv sync --extra dev
+
+test:
+	uv run pytest -q
+
+lint:
+	uv run ruff check core projects tests
+
+new-project:
+	@test -n "$(NAME)" || (echo "Usage: make new-project NAME=<project-name>" && exit 1)
+	uv run mlx-forge new-project "$(NAME)"
+
+generate:
+	uv run mlx-forge generate --project "$(PROJECT)" --count "$(N)"
+
+filter:
+	uv run mlx-forge filter --project "$(PROJECT)"
+
+train:
+	uv run mlx-forge train --project "$(PROJECT)" --model "$(MODEL)" $(if $(PRESET),--preset "$(PRESET)",)
+
+fuse:
+	uv run mlx-forge fuse --project "$(PROJECT)" --run "$(RUN)"
+
+eval:
+	uv run mlx-forge eval --project "$(PROJECT)" --run "$(RUN)"
+
+publish:
+	uv run mlx-forge publish --project "$(PROJECT)" --run "$(RUN)"
+
+leaderboard:
+	uv run mlx-forge leaderboard

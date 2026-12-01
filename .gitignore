@@ -1,0 +1,18 @@
+# Python / uv
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Fine-tuning artifacts (weights, adapters, generated datasets, logs)
+artifacts/
+projects/*/data/generated/
+projects/*/data/processed/
+
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/

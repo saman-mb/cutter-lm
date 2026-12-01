@@ -1,0 +1,49 @@
+name: nori
+
+models:
+  qwen3-0.6b:
+    base_model: Qwen/Qwen3-0.6B
+    preset: lora_0.6b_bf16
+  qwen3-1.7b:
+    base_model: Qwen/Qwen3-1.7B
+    preset: lora_1.7b_bf16
+  qwen2.5-3b:
+    base_model: Qwen/Qwen2.5-3B-Instruct
+    preset: lora_3b_4b_bf16
+
+teacher:
+  base_url: http://127.0.0.1:1235/v1
+  model: auto
+  temperature: 0.2
+  max_tokens: 320
+
+dataset:
+  # Nori's authoritative contract lives in /Users/saman/dev/nori
+  nori_system_prompt: /Users/saman/dev/nori/evals/system_prompt.txt
+  student_system_prompt: prompts/student_system.txt
+  require_json: true
+  valid_ratio: 0.15
+
+export:
+  quantize_bits: 4
+  quantize_group_size: 64
+  keep_bf16_fused: false
+
+eval:
+  cwd: /Users/saman/dev/nori
+  command: >-
+    python3 evals/run_evals.py
+    --base-url {base_url}
+    --model {model}
+    --prompt-override {project_root}/prompts/student_system.txt
+  leakage_paths:
+    - /Users/saman/dev/nori/evals/cases/*.json
+  leakage_jaccard_threshold: 0.8
+  metric_patterns:
+    turn_pass_pct: "turns:.*\\(([0-9]+\\.?[0-9]*)%\\)"
+    schema_first_pct: "schema-valid first pass:\\s*([0-9]+\\.?[0-9]*)%"
+    latency_p50_ms: "p50\\s+([0-9]+\\.?[0-9]*)ms"
+
+publish:
+  hf_repo_template: ""
+  private: true

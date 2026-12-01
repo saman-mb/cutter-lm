@@ -1,0 +1,19 @@
+# BF16 LoRA preset for 3B–4B models (M5 Ultra 256 GB)
+fine_tune_type: lora
+num_layers: 24
+batch_size: 4
+iters: 800
+val_batches: 25
+learning_rate: 8.0e-5
+steps_per_report: 25
+steps_per_eval: 100
+save_every: 200
+max_seq_length: 1536
+mask_prompt: true
+grad_checkpoint: true
+seed: 42
+lora_parameters:
+  rank: 32
+  alpha: 64
+  dropout: 0.05
+  scale: 2.0
