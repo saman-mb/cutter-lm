@@ -1,0 +1,16 @@
+services:
+  mlx-forge-dashboard:
+    build: .
+    container_name: mlx-forge-dashboard
+    restart: unless-stopped
+    ports:
+      - "8095:8095"
+    volumes:
+      - ./artifacts:/app/artifacts:ro
+      - ./projects:/app/projects:ro
+      - ./registry:/app/registry:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8095/healthz')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
