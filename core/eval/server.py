@@ -4,6 +4,7 @@ import json
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -44,26 +45,28 @@ def serve_mlx_model(
     ]
     if chat_template_args:
         cmd.extend(["--chat-template-args", json.dumps(chat_template_args)])
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    try:
-        deadline = time.monotonic() + startup_timeout
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                out = proc.stdout.read().decode(errors="ignore") if proc.stdout else ""
-                raise RuntimeError(f"mlx_lm.server exited prematurely ({proc.returncode}): {out[-600:]}")
-            try:
-                with urllib.request.urlopen(f"{base_url}/models", timeout=1.5) as resp:
-                    if resp.status == 200:
-                        break
-            except (urllib.error.URLError, TimeoutError, OSError):
-                time.sleep(0.5)
-        else:
-            raise TimeoutError(f"mlx_lm.server failed to become ready within {startup_timeout}s")
-        yield base_url, bind_port
-    finally:
-        proc.terminate()
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", errors="ignore") as log_file:
+        proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT)
         try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait(timeout=5)
+            deadline = time.monotonic() + startup_timeout
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    log_file.seek(0)
+                    out = log_file.read()
+                    raise RuntimeError(f"mlx_lm.server exited prematurely ({proc.returncode}): {out[-600:]}")
+                try:
+                    with urllib.request.urlopen(f"{base_url}/models", timeout=1.5) as resp:
+                        if resp.status == 200:
+                            break
+                except (urllib.error.URLError, TimeoutError, OSError):
+                    time.sleep(0.5)
+            else:
+                raise TimeoutError(f"mlx_lm.server failed to become ready within {startup_timeout}s")
+            yield base_url, bind_port
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
