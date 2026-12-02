@@ -1,8 +1,87 @@
 from __future__ import annotations
 
+import json
 import random
+import subprocess
 from pathlib import Path
 from typing import Any
+
+AGENT_PROMPT_BIN = Path("/Users/saman/dev/nori/core-rust/target/release/agent_prompt")
+
+
+class _PromptBridge:
+    def __init__(self) -> None:
+        self.proc = (
+            subprocess.Popen(
+                [str(AGENT_PROMPT_BIN)],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                text=True,
+                bufsize=1,
+            )
+            if AGENT_PROMPT_BIN.exists()
+            else None
+        )
+
+    def render(
+        self,
+        *,
+        user_text: str,
+        hhmm: str,
+        consumed_kcal: int,
+        consumed_p: int,
+        target_kcal: int,
+        target_p: int,
+        water_ml: int,
+        goal: str,
+        weight_kg: float,
+        units: str,
+        onboarding_step: str,
+        corr: bool,
+        recent: list[tuple[str, str]] | None,
+        digest: str | None = None,
+    ) -> str | None:
+        if not self.proc or not self.proc.stdin or not self.proc.stdout:
+            return None
+        payload = {
+            "state": {
+                "consumed": {"kcal": consumed_kcal, "protein_g": consumed_p, "carbs_g": 90, "fat_g": 35},
+                "water_ml": water_ml,
+                "correction_window": corr,
+                "onboarding_step": onboarding_step,
+                "digest": digest,
+                "history": [
+                    [r, t] for r, t in (recent or [])[-4:]
+                ],
+            },
+            "case": {
+                "context": {
+                    "now_local": hhmm,
+                    "targets": {"kcal": target_kcal, "protein_g": target_p, "carbs_g": 210, "fat_g": 65},
+                    "goal": goal,
+                    "weight_kg": weight_kg,
+                    "units": units,
+                    "onboarding_step": onboarding_step,
+                }
+            },
+            "turn": {"text": user_text},
+        }
+        self.proc.stdin.write(json.dumps(payload) + "\n")
+        self.proc.stdin.flush()
+        line = self.proc.stdout.readline()
+        if not line:
+            return None
+        resp = json.loads(line)
+        return resp.get("prompt")
+
+    def close(self) -> None:
+        if self.proc:
+            try:
+                if self.proc.stdin:
+                    self.proc.stdin.close()
+                self.proc.wait(timeout=2)
+            except Exception:
+                self.proc.kill()
 
 FOODS = [
     ("chicken breast", "180g"),
@@ -57,6 +136,10 @@ BUCKET_WEIGHTS: dict[str, int] = {
     "food_library": 6,
     "time_context": 4,
     "advanced_diary": 6,
+    "past_dates": 8,
+    "named_item_edits": 8,
+    "est_and_fractions": 8,
+    "rebalance_and_settings": 5,
 }
 
 
@@ -118,7 +201,11 @@ def _sample_one(
             f"{q1} {f1} for {slot}",
             "spag bol for dinner",
             "I had chilli con carne",
+            "lasagne for lunch",
             "two eggs and a slice of toast this morning",
+            "2 tbsp almond butter",
+            "half an avocado",
+            "2 boiled eggs and 1 slice of toast",
         ]
         return bucket, rng.choice(templates), None, False, "completed", None
 
@@ -129,7 +216,10 @@ def _sample_one(
             "cut my last meal in half",
             "I only ate half of that",
             "fried that in a tablespoon of olive oil",
+            "I fried it in a tablespoon of oil",
+            "cooked in 1 tbsp butter",
             "that was grilled dry, no oil",
+            "only ate half of it",
             f"add {q2} {f2} to that",
         ]
         recent = [("user", f"had 200g {f1}"), ("assistant", "Logged 330 kcal and 62g protein.")]
@@ -331,6 +421,55 @@ def _sample_one(
         ]
         return bucket, rng.choice(templates), None, False, "completed", t
 
+    if bucket == "past_dates":
+        templates = [
+            f"log {q1} {f1} yesterday for dinner",
+            f"add {q1} {f1} and {q2} {f2} to 2 days ago for lunch",
+            f"i had 250g steak on Nov 30 for dinner",
+            "what did i eat yesterday?",
+            "show my meals from 2 days ago",
+            f"move the {f1} from yesterday's breakfast to lunch",
+            f"delete the {f1} from yesterday",
+        ]
+        return bucket, rng.choice(templates), None, False, "completed", None
+
+    if bucket == "named_item_edits":
+        recent = [
+            ("user", f"150g {f1} and 120g {f2}"),
+            ("assistant", f"Logged {f1} and {f2}."),
+        ]
+        templates = [
+            f"actually make the {f2} 200g",
+            f"change the {f1} to 100g",
+            f"remove the {f2} from that meal",
+            f"move the {f2} to dinner",
+            f"scratch the {f1} from lunch",
+        ]
+        return bucket, rng.choice(templates), recent, True, "completed", None
+
+    if bucket == "est_and_fractions":
+        templates = [
+            "180g tandoori paneer tikka",
+            "250g homemade chicken biryani",
+            "200g beef pho",
+            "0.5 cup dry oats with 200ml semi-skimmed milk",
+            "2.5 oz almonds",
+            "350 kcal protein bar",
+            "1.5 chicken thighs",
+            "100g uncooked basmati rice",
+        ]
+        return bucket, rng.choice(templates), None, False, "completed", None
+
+    if bucket == "rebalance_and_settings":
+        templates = [
+            "rebalance my week",
+            "spread my leftover calories across the rest of the week",
+            "switch to dark mode",
+            "use imperial units",
+            "switch to metric",
+        ]
+        return bucket, rng.choice(templates), None, False, "completed", None
+
     # advanced_diary
     templates = [
         "what should I eat for dinner under 550 kcal?",
@@ -368,33 +507,67 @@ def sample_scenarios(
         allowed_weights = list(BUCKET_WEIGHTS.values())
 
     id_prefix = "nori" if (seed == 42 and not categories) else f"nori_s{seed}"
+    bridge = _PromptBridge()
     scenarios: list[dict[str, Any]] = []
-    for i in range(count):
-        category, user_text, recent, corr, onboarding_step, time_override = _sample_one(
-            rng,
-            allowed_buckets=allowed_buckets,
-            allowed_weights=allowed_weights,
-        )
-        header = _state_packet(
-            rng,
-            recent=recent,
-            corr=corr,
-            onboarding_step=onboarding_step,
-            time_override=time_override,
-        )
-        user_prompt = f"{header}\nUser: {user_text}\nONLY JSON above."
-        scenarios.append(
-            {
-                "id": f"{id_prefix}_{i:05d}",
-                "category": category,
-                "user_text": user_text,
-                "student_system": student_system,
-                "student_user": user_prompt,
-                "teacher_messages": [
-                    {"role": "system", "content": teacher_system},
-                    {"role": "user", "content": user_prompt},
-                ],
-                "meta": {"active_correction": corr, "onboarding_step": onboarding_step},
-            }
-        )
+    try:
+        for i in range(count):
+            category, user_text, recent, corr, onboarding_step, time_override = _sample_one(
+                rng,
+                allowed_buckets=allowed_buckets,
+                allowed_weights=allowed_weights,
+            )
+            hhmm, _slot, _label = time_override or rng.choice(TIMES)
+            target_kcal = rng.choice([1800, 2000, 2100, 2400])
+            consumed_kcal = rng.choice([0, 420, 880, 1450, target_kcal + 220])
+            target_p = rng.choice([140, 160, 180])
+            consumed_p = rng.randint(0, target_p)
+            water_ml = rng.choice([0, 250, 500, 1000, 1500])
+            goal = rng.choice(["cut", "maintain", "bulk"])
+            weight_kg = round(rng.uniform(62.0, 96.0), 1)
+            units = rng.choice(["metric", "imperial"])
+            digest = None
+            if category == "named_item_edits" and recent:
+                digest = "TodayMeals: Lunch: Chicken & Rice (520 kcal) | LastMeal (Lunch): [0] Chicken breast 150g, [1] Basmati rice 120g"
+
+            user_prompt = bridge.render(
+                user_text=user_text,
+                hhmm=hhmm,
+                consumed_kcal=consumed_kcal,
+                consumed_p=consumed_p,
+                target_kcal=target_kcal,
+                target_p=target_p,
+                water_ml=water_ml,
+                goal=goal,
+                weight_kg=weight_kg,
+                units=units,
+                onboarding_step=onboarding_step,
+                corr=corr,
+                recent=recent,
+                digest=digest,
+            )
+            if not user_prompt:
+                header = _state_packet(
+                    rng,
+                    recent=recent,
+                    corr=corr,
+                    onboarding_step=onboarding_step,
+                    time_override=time_override,
+                )
+                user_prompt = f"{header}\nUser: {user_text}\nONLY JSON above."
+            scenarios.append(
+                {
+                    "id": f"{id_prefix}_{i:05d}",
+                    "category": category,
+                    "user_text": user_text,
+                    "student_system": student_system,
+                    "student_user": user_prompt,
+                    "teacher_messages": [
+                        {"role": "system", "content": teacher_system},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    "meta": {"active_correction": corr, "onboarding_step": onboarding_step},
+                }
+            )
+    finally:
+        bridge.close()
     return scenarios

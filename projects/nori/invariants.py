@@ -89,6 +89,9 @@ def check_sample(record: dict[str, Any], parsed: dict[str, Any]) -> tuple[bool, 
                 return False, "log_meal_missing_item_name"
             if float(it.get("weight_g", 0) or 0) <= 0:
                 return False, "log_meal_nonpositive_weight"
+            est_kcal = it.get("est_kcal_per_100g")
+            if est_kcal is not None and not (5.0 < float(est_kcal) <= 900.0):
+                return False, "log_meal_est_kcal_out_of_range"
 
     if intent == "patch_last_meal":
         patch_keys = ("new_weight_g", "scale_factor", "prep_modifier", "replace_item", "add_items")
@@ -99,8 +102,9 @@ def check_sample(record: dict[str, Any], parsed: dict[str, Any]) -> tuple[bool, 
         action = parsed.get("action")
         if action not in {"delete", "move", "resize"}:
             return False, f"edit_meal_invalid_action:{action}"
-        if not str(parsed.get("target_food", "")).strip():
-            return False, "edit_meal_missing_target_food"
+        has_target = bool(str(parsed.get("target_food", "") or "").strip()) or bool(str(parsed.get("target_label", "") or "").strip())
+        if not has_target:
+            return False, "edit_meal_missing_target"
 
     if intent == "log_water":
         ml = float(parsed.get("amount_ml", 0) or 0)
