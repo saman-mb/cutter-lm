@@ -1,7 +1,7 @@
 services:
-  mlx-forge-dashboard:
+  cutter-lm-dashboard:
     build: .
-    container_name: mlx-forge-dashboard
+    container_name: cutter-lm-dashboard
     restart: unless-stopped
     ports:
       - "8095:8095"

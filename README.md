@@ -1,4 +1,4 @@
-# mlx-forge
+# cutter-lm
 
 General-purpose Apple Silicon (`mlx-lm`) model fine-tuning monorepo built for local BF16 LoRA training, adapter fusion, single-pass 4-bit quantization, and automated eval tracking.
 

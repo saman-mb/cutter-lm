@@ -29,7 +29,7 @@ def _scaffold_project(name: str) -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="mlx-forge", description="Apple Silicon MLX fine-tuning monorepo CLI")
+    parser = argparse.ArgumentParser(prog="cutter-lm", description="Apple Silicon MLX fine-tuning monorepo CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_new = sub.add_parser("new-project", help="Scaffold a new project under projects/<name>")

@@ -105,7 +105,7 @@ def generate_dashboard(project: ProjectConfig) -> Path:
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>mlx-forge · {project.name} D3 Cockpit</title>
+<title>cutter-lm · {project.name} D3 Cockpit</title>
 <script src="https://d3js.org/d3.v7.min.js"></script>
 <style>
   :root {{
@@ -174,7 +174,7 @@ def generate_dashboard(project: ProjectConfig) -> Path:
 <div class="wrap">
   <div class="header">
     <div>
-      <h1>mlx-forge · {project.name}</h1>
+      <h1>cutter-lm · {project.name}</h1>
       <div class="sub">D3.js Apple Silicon distillation, LoRA convergence &amp; 10-suite eval cockpit</div>
     </div>
     <div class="badge" id="run-badge">0 runs</div>

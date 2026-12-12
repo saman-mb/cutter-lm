@@ -9,7 +9,7 @@ RUN ?= latest
 PRESET ?=
 
 help:
-	@echo "mlx-forge — Apple Silicon MLX Fine-Tuning Monorepo"
+	@echo "cutter-lm — Apple Silicon MLX Fine-Tuning Monorepo"
 	@echo ""
 	@echo "  make setup                                  Install uv env + MLX dependencies"
 	@echo "  make test                                   Run core unit tests (leakage, validation, split, ledger)"
@@ -33,28 +33,28 @@ lint:
 
 new-project:
 	@test -n "$(NAME)" || (echo "Usage: make new-project NAME=<project-name>" && exit 1)
-	uv run mlx-forge new-project "$(NAME)"
+	uv run cutter-lm new-project "$(NAME)"
 
 generate:
-	uv run mlx-forge generate --project "$(PROJECT)" --count "$(N)" --seed "$(SEED)" $(if $(CATEGORIES),--categories "$(CATEGORIES)",)
+	uv run cutter-lm generate --project "$(PROJECT)" --count "$(N)" --seed "$(SEED)" $(if $(CATEGORIES),--categories "$(CATEGORIES)",)
 
 filter:
-	uv run mlx-forge filter --project "$(PROJECT)"
+	uv run cutter-lm filter --project "$(PROJECT)"
 
 train:
-	uv run mlx-forge train --project "$(PROJECT)" --model "$(MODEL)" $(if $(PRESET),--preset "$(PRESET)",)
+	uv run cutter-lm train --project "$(PROJECT)" --model "$(MODEL)" $(if $(PRESET),--preset "$(PRESET)",)
 
 fuse:
-	uv run mlx-forge fuse --project "$(PROJECT)" --run "$(RUN)"
+	uv run cutter-lm fuse --project "$(PROJECT)" --run "$(RUN)"
 
 eval:
-	uv run mlx-forge eval --project "$(PROJECT)" --run "$(RUN)"
+	uv run cutter-lm eval --project "$(PROJECT)" --run "$(RUN)"
 
 publish:
-	uv run mlx-forge publish --project "$(PROJECT)" --run "$(RUN)"
+	uv run cutter-lm publish --project "$(PROJECT)" --run "$(RUN)"
 
 leaderboard:
-	uv run mlx-forge leaderboard
+	uv run cutter-lm leaderboard
 
 dashboard:
-	uv run mlx-forge dashboard --project "$(PROJECT)"
+	uv run cutter-lm dashboard --project "$(PROJECT)"

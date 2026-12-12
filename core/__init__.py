@@ -1,1 +1,1 @@
-"""mlx-forge: general-purpose Apple Silicon (MLX) fine-tuning monorepo."""
+"""cutter-lm: general-purpose Apple Silicon (MLX) fine-tuning monorepo."""

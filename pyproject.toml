@@ -1,7 +1,7 @@
 [project]
-name = "mlx-forge"
+name = "cutter-lm"
 version = "0.1.0"
-description = "General-purpose Apple Silicon (MLX) model fine-tuning monorepo: synthetic teacher generation, leakage-checked filtering, BF16 LoRA training, single-pass 4-bit fusion, and automated eval ledgers."
+description = "Fine-tune small specialist models on Apple Silicon for phones and other low-memory devices."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -22,7 +22,7 @@ vlm = [
 ]
 
 [project.scripts]
-mlx-forge = "core.cli:main"
+cutter-lm = "core.cli:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -40,7 +40,7 @@ def write_leaderboard(repo_root: Path = REPO_ROOT) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
 
     lines = [
-        "# mlx-forge Experiment Leaderboard",
+        "# cutter-lm Experiment Leaderboard",
         "",
         "| Run ID | Project | Model | Size (MB) | Status | Metrics | Git SHA |",
         "| :--- | :--- | :--- | ---: | :---: | :--- | :--- |",

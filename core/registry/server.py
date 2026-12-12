@@ -1,4 +1,4 @@
-"""Live HTTP server for the D3.js mlx-forge training & eval dashboard."""
+"""Live HTTP server for the D3.js cutter-lm training & eval dashboard."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def _live_html(default_project: str) -> str:
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>mlx-forge · Live D3 Cockpit</title>
+<title>cutter-lm · Live D3 Cockpit</title>
 <script src="https://d3js.org/d3.v7.min.js"></script>
 <style>
   :root {{
@@ -98,7 +98,7 @@ def _live_html(default_project: str) -> str:
 <div class="wrap">
   <div class="header">
     <div>
-      <h1>mlx-forge · <span id="proj-name">{default_project}</span></h1>
+      <h1>cutter-lm · <span id="proj-name">{default_project}</span></h1>
       <div class="sub">Live Docker D3.js cockpit — polls disk runs &amp; training logs every 5s</div>
     </div>
     <div class="toolbar">
@@ -408,7 +408,7 @@ def create_handler(repo_root: Path, default_project: str) -> type[BaseHTTPReques
 
 
 def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Live D3.js dashboard server for mlx-forge")
+    parser = argparse.ArgumentParser(description="Live D3.js dashboard server for cutter-lm")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--project", default="nori")
