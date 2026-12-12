@@ -411,7 +411,7 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Live D3.js dashboard server for cutter-lm")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8095)
-    parser.add_argument("--project", default="nori")
+    parser.add_argument("--project", default="example")
     args = parser.parse_args(argv)
 
     server = ThreadingHTTPServer((args.host, args.port), create_handler(REPO_ROOT, args.project))
