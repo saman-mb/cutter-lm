@@ -26,7 +26,7 @@ def _extract_texts_from_file(path: Path) -> list[str]:
             data = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             return texts
-        # Support Nori-style eval suites: {"cases": [{"turns": [{"text": "..."}]}]}
+        # Eval suites may be {"cases": [{"turns": [{"text": "..."}]}]}.
         if isinstance(data, dict) and isinstance(data.get("cases"), list):
             for case in data["cases"]:
                 for turn in case.get("turns", []):

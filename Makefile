@@ -1,6 +1,6 @@
 .PHONY: help setup test lint new-project generate filter train fuse eval publish leaderboard dashboard
 
-PROJECT ?= nori
+PROJECT ?= example
 MODEL ?= qwen3-0.6b
 N ?= 4000
 SEED ?= 42
@@ -14,12 +14,12 @@ help:
 	@echo "  make setup                                  Install uv env + MLX dependencies"
 	@echo "  make test                                   Run core unit tests (leakage, validation, split, ledger)"
 	@echo "  make new-project NAME=<foo>                 Scaffold projects/<foo> from projects/_template"
-	@echo "  make generate PROJECT=nori N=4000           Generate synthetic training data via local teacher"
-	@echo "  make filter   PROJECT=nori                  Validate schema/invariants, check eval leakage, split train/valid"
-	@echo "  make train    PROJECT=nori MODEL=qwen3-0.6b Run BF16 LoRA fine-tune via mlx_lm.lora"
-	@echo "  make fuse     PROJECT=nori RUN=<run-id>     Fuse LoRA adapter + quantize to 4-bit MLX + SHA-256 manifest"
-	@echo "  make eval     PROJECT=nori RUN=<run-id>     Serve fused model via mlx_lm.server & run project eval suite"
-	@echo "  make publish  PROJECT=nori RUN=<run-id>     Upload fused model to configured HF repo / destination"
+	@echo "  make generate PROJECT=example N=4000        Generate synthetic training data via local teacher"
+	@echo "  make filter   PROJECT=example               Validate schema/invariants, check eval leakage, split train/valid"
+	@echo "  make train    PROJECT=example MODEL=qwen3-0.6b Run BF16 LoRA fine-tune via mlx_lm.lora"
+	@echo "  make fuse     PROJECT=example RUN=<run-id>  Fuse LoRA adapter + quantize to 4-bit MLX + SHA-256 manifest"
+	@echo "  make eval     PROJECT=example RUN=<run-id>  Serve fused model via mlx_lm.server & run project eval suite"
+	@echo "  make publish  PROJECT=example RUN=<run-id>  Upload fused model to configured HF repo / destination"
 	@echo "  make leaderboard                            Regenerate registry/LEADERBOARD.md from registry/runs.jsonl"
 
 setup:

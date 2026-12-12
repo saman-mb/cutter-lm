@@ -22,24 +22,26 @@ make setup
 make test
 ```
 
-### Run the Nori specialist pipeline (`Qwen3-0.6B` / `Qwen3-1.7B`)
+### Run the example specialist pipeline (`Qwen3-0.6B` / `Qwen3-1.7B`)
+
+`projects/example/` is a self-contained task-router project. Its prompts, schema, seeds, and held-out eval cases all live in this repository.
 
 ```bash
-# 1. Start LM Studio with a strong local teacher (e.g. 27B–40B) on port 1235 (or 1234)
-make generate PROJECT=nori N=4000
+# 1. Start an OpenAI-compatible teacher (LM Studio or mlx_lm.server) on port 1235
+make generate PROJECT=example N=4000
 
-# 2. Validate against Nori's contract + firewall against all 119 eval cases + split
-make filter PROJECT=nori
+# 2. Validate against the project schema and invariants, drop held-out eval cases, and split
+make filter PROJECT=example
 
-# 3. BF16 LoRA train (fast on M5 Ultra: ~2m for 0.6B, ~5m for 1.7B)
-make train PROJECT=nori MODEL=qwen3-0.6b
-make train PROJECT=nori MODEL=qwen3-1.7b
+# 3. BF16 LoRA train on Apple Silicon
+make train PROJECT=example MODEL=qwen3-0.6b
+make train PROJECT=example MODEL=qwen3-1.7b
 
-# 4. Fuse adapter & quantize to 4-bit MLX (ready for iOS MLXInferenceRuntime)
-make fuse PROJECT=nori RUN=latest
+# 4. Fuse the adapter and quantize to 4-bit MLX
+make fuse PROJECT=example RUN=latest
 
-# 5. Serve fused 4-bit model & run Nori's 9-suite eval harness
-make eval PROJECT=nori RUN=latest
+# 5. Serve the fused model and run the in-repo eval command
+make eval PROJECT=example RUN=latest
 ```
 
 ### Add a new fine-tuning project
@@ -48,7 +50,7 @@ make eval PROJECT=nori RUN=latest
 make new-project NAME=my-agent
 ```
 
-Edit `projects/my-agent/project.yaml`, `schema/`, and `generators/scenarios.py` — no changes to `core/` required.
+Edit `projects/my-agent/project.yaml`, `schema/`, `prompts/`, and `generators/scenarios.py`. `projects/example/` is a working reference: keep prompts, seeds, and eval fixtures inside the project directory. No changes to `core/` are required.
 
 ## Architecture
 
@@ -60,7 +62,7 @@ Edit `projects/my-agent/project.yaml`, `schema/`, and `generators/scenarios.py` 
   - `eval/` — Ephemeral `mlx_lm.server` lifecycle + pluggable external eval runner so every target repo keeps its own authoritative eval suite.
   - `registry/` — Append-only `registry/runs.jsonl` and auto-generated `registry/LEADERBOARD.md`.
 - **`configs/`** — Reusable hardware & LoRA presets (`0.6b`, `1.7b`, `3b/4b` BF16 LoRA).
-- **`projects/`** — Isolated per-project workspaces (`_template/` for scaffolding; `nori/` as the first reference tenant).
+- **`projects/`** — Isolated per-project workspaces (`_template/` for scaffolding; `example/` as a self-contained reference project).
 - **`artifacts/`** — Gitignored local datasets, adapters, fused weights, and run logs.
 
 ## With neap

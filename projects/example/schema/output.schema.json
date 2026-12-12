@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["act", "intent"],
+  "properties": {
+    "act": {
+      "type": "string",
+      "enum": ["question", "refusal", "chat", "command"]
+    },
+    "intent": { "type": "string", "minLength": 1 },
+    "reply": { "type": "string" },
+    "title": { "type": "string" },
+    "target": { "type": "string" }
+  }
+}

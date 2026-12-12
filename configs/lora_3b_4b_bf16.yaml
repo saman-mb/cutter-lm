@@ -1,4 +1,4 @@
-# BF16 LoRA preset for 3B–4B models (M5 Ultra 256 GB)
+# BF16 LoRA preset for 3B–4B models on Apple Silicon
 fine_tune_type: lora
 num_layers: 24
 batch_size: 4

@@ -1,4 +1,4 @@
-name: nori
+name: example
 
 models:
   qwen3-0.6b:
@@ -17,13 +17,13 @@ models:
 
 teacher:
   base_url: http://127.0.0.1:1235/v1
-  model: prism-ml/bonsai-27b
+  model: auto
   temperature: 0.2
-  max_tokens: 320
+  max_tokens: 384
 
 dataset:
-  # Nori's authoritative contract lives in /Users/saman/dev/nori
-  nori_system_prompt: /Users/saman/dev/nori/evals/system_prompt.txt
+  schema_path: schema/output.schema.json
+  teacher_system_prompt: prompts/teacher_system.txt
   student_system_prompt: prompts/student_system.txt
   require_json: true
   valid_ratio: 0.15
@@ -34,21 +34,20 @@ export:
   keep_bf16_fused: false
 
 eval:
-  cwd: /Users/saman/dev/nori
+  cwd: .
   command: >-
-    python3 evals/run_evals.py
+    python3 evals/score_cases.py
     --base-url {base_url}
     --model {model}
     --system-prompt-file {project_root}/prompts/student_system.txt
     --report-dir {run_dir}/eval-reports
   leakage_paths:
-    - /Users/saman/dev/nori/evals/cases/*.json
+    - evals/cases/*.json
   leakage_jaccard_threshold: 0.8
   metric_patterns:
-    turn_pass_pct: "turns:.*\\(([0-9]+\\.?[0-9]*)%\\)"
-    schema_first_pct: "schema-valid first pass:\\s*([0-9]+\\.?[0-9]*)%"
+    pass_rate: "pass rate:\\s*([0-9]+\\.?[0-9]*)%"
     latency_p50_ms: "p50\\s+([0-9]+\\.?[0-9]*)ms"
 
 publish:
-  hf_repo_template: "ginjin/{project}-{model}-4bit"
-  private: false
+  hf_repo_template: ""
+  private: true
