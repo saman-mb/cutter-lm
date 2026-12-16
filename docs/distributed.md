@@ -147,11 +147,16 @@ before the final assistant turn, plus the generation-prompt marker) are
 masked with `-100` in labels, so loss is computed only on assistant tokens.
 Sequences are truncated to `--seq-length`; examples whose supervised tokens
 are truncated away are dropped. Padding is handled by
-`DataCollatorForLanguageModeling` (pad positions masked in labels).
+`DataCollatorForSeq2Seq(label_pad_token_id=-100)`, which preserves the
+`-100` prompt masks and fills only pad positions in labels. (The commonly
+seen `DataCollatorForLanguageModeling` overwrites labels with `input_ids`,
+which would un-mask every prompt token, so it is deliberately not used.)
 
 Checkpoints are written under `--output-dir` by the Trainer; `--load-best`
-reloads the lowest-eval-loss checkpoint at the end. The final adapter weights
-and tokenizer are saved rank-safely (rank 0 only, then a barrier).
+reloads the lowest-eval-loss checkpoint at the end. The final save uses
+`Trainer.save_model`, which runs on **all** ranks so sharded state
+(DeepSpeed ZeRO-3 / FSDP) is gathered before writing; the tokenizer is then
+written rank-safely (rank 0 only, then a barrier).
 
 ## Limitations (read carefully)
 
@@ -160,7 +165,8 @@ and tokenizer are saved rank-safely (rank 0 only, then a barrier).
 - Adapter saving writes only LoRA weights + config at the end of training.
   Intermediate Trainer checkpoints rely on transformers' PEFT checkpointing
   behavior, which varies across versions.
-- FSDP support is a pass-through of `fsdp="auto"`. FSDP + PEFT is notoriously
+- FSDP support maps `--fsdp` to `fsdp="full_shard auto_wrap"` (a bare
+  `"auto"` is not a valid FSDP transform). FSDP + PEFT is notoriously
   version-sensitive (often needs `use_orig_params=True` and careful
   target-module selection); expect to iterate. Not tested.
 - DeepSpeed presets cover ZeRO stage 2/3 only; no optimizer offload configs.

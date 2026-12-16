@@ -65,7 +65,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="DeepSpeed config path, or builtin preset 'zero2'/'zero3'",
     )
-    parser.add_argument("--fsdp", action="store_true", help="Enable FSDP 'auto' wrapping (see docs limitations)")
+    parser.add_argument(
+        "--fsdp",
+        action="store_true",
+        help="Enable FSDP with 'full_shard auto_wrap' (see docs limitations)",
+    )
     parser.add_argument("--num-workers", type=int, default=0, help="DataLoader worker processes")
     args = parser.parse_args(argv)
     if args.bf16 and args.fp16:
@@ -108,9 +112,9 @@ def tokenize_examples(
     """Tokenize chat examples with masking: loss only on assistant turns.
 
     Returns Trainer-ready dicts of ``input_ids``/``attention_mask``/``labels``.
-    Padding is left to the data collator (``DataCollatorForLanguageModeling``
-    masks pad positions in labels). Examples whose supervised tokens are fully
-    truncated away are dropped.
+    Padding is left to the data collator (``DataCollatorForSeq2Seq`` pads
+    label positions with ``-100`` and preserves these prompt masks). Examples
+    whose supervised tokens are fully truncated away are dropped.
     """
     cta = dict(chat_template_args or {})
     out: list[dict[str, list[int]]] = []
@@ -163,7 +167,7 @@ def resolve_deepspeed(value: str | None, output_dir: Path) -> str | None:
 def _dist_module() -> Any:
     """Return ``torch.distributed`` if importable, else None."""
     try:
-        import torch.distributed as dist  # noqa: PLC0415
+        import torch.distributed as dist
     except ImportError:
         return None
     if not dist.is_available():
@@ -186,11 +190,17 @@ def wait_for_all() -> None:
         dist.barrier()
 
 
-def save_adapter_and_tokenizer(output_dir: Path, model: Any, tokenizer: Any) -> None:
-    """Rank-safe save: only rank 0 writes the adapter and tokenizer files."""
+def save_final_adapter_and_tokenizer(trainer: Any, output_dir: Path, tokenizer: Any) -> None:
+    """Persist final artifacts after training.
+
+    ``trainer.save_model`` must run on every rank: under DeepSpeed ZeRO-3 or
+    FSDP each process holds only a shard of the parameters, and the Trainer
+    performs the state gathering before writing. The tokenizer is plain files,
+    so only rank 0 writes it, then all ranks wait at a barrier.
+    """
+    trainer.save_model(str(output_dir))
     if is_main_process():
         output_dir.mkdir(parents=True, exist_ok=True)
-        model.save_pretrained(output_dir)
         tokenizer.save_pretrained(output_dir)
     wait_for_all()
 
@@ -201,7 +211,7 @@ def save_adapter_and_tokenizer(output_dir: Path, model: Any, tokenizer: Any) -> 
 
 
 def _resolve_dtype(args: argparse.Namespace) -> Any:
-    import torch  # noqa: PLC0415
+    import torch
 
     if args.bf16:
         return torch.bfloat16
@@ -214,8 +224,8 @@ def _init_process_group() -> None:
     """Initialize the default process group under torchrun (env-driven)."""
     if not (os.environ.get("RANK") or os.environ.get("LOCAL_RANK")):
         return
-    import torch  # noqa: PLC0415
-    import torch.distributed as dist  # noqa: PLC0415
+    import torch
+    import torch.distributed as dist
 
     if dist.is_initialized():
         return
@@ -225,14 +235,14 @@ def _init_process_group() -> None:
 
 def run_training(args: argparse.Namespace) -> None:
     """Load model+LoRA, train with HF Trainer, save adapter rank-safely."""
-    from transformers import (  # noqa: PLC0415
+    from peft import LoraConfig, get_peft_model
+    from transformers import (
         AutoModelForCausalLM,
         AutoTokenizer,
-        DataCollatorForLanguageModeling,
+        DataCollatorForSeq2Seq,
         Trainer,
         TrainingArguments,
     )
-    from peft import LoraConfig, get_peft_model  # noqa: PLC0415
 
     data_dir: Path = args.data_dir
     train_path = data_dir / "train.jsonl"
@@ -305,19 +315,24 @@ def run_training(args: argparse.Namespace) -> None:
     if deepspeed_path:
         training_kwargs["deepspeed"] = deepspeed_path
     if args.fsdp:
-        training_kwargs["fsdp"] = "auto"
+        # fsdp="auto" alone is not a valid transform; full_shard +
+        # auto_wrap is the only combination that shards a LoRA-wrapped model.
+        training_kwargs["fsdp"] = "full_shard auto_wrap"
 
     trainer = Trainer(
         model=peft_model,
         args=TrainingArguments(**training_kwargs),
         train_dataset=train_examples,
         eval_dataset=eval_examples or None,
-        data_collator=DataCollatorForLanguageModeling(tokenizer=tokenizer, mlm=False),
+        # DataCollatorForSeq2Seq keeps the -100 prompt masks produced by
+        # tokenize_examples and pads labels only at pad positions;
+        # DataCollatorForLanguageModeling would overwrite labels with input_ids.
+        data_collator=DataCollatorForSeq2Seq(tokenizer=tokenizer, label_pad_token_id=-100),
         processing_class=tokenizer,
     )
     trainer.train(resume_from_checkpoint=args.resume_from_checkpoint)
 
-    save_adapter_and_tokenizer(args.output_dir, peft_model, tokenizer)
+    save_final_adapter_and_tokenizer(trainer, args.output_dir, tokenizer)
     wait_for_all()
 
 

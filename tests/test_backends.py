@@ -10,13 +10,13 @@ import json
 import sys
 import types
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
 from core.config import REPO_ROOT
-from core.train.backends import build_command
 from core.train import peft_entry
-
+from core.train.backends import build_command
 
 # ---------------------------------------------------------------------------
 # build_command
@@ -270,16 +270,20 @@ class _FakeTrainingArguments:
 
 
 class _FakeTrainer:
-    last: "_FakeTrainer | None" = None
+    last: _FakeTrainer | None = None
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
         self.args = kwargs["args"]
         self.train_resume_calls: list[object] = []
+        self.save_model_calls: list[str] = []
         _FakeTrainer.last = self
 
     def train(self, resume_from_checkpoint=None):
         self.train_resume_calls.append(resume_from_checkpoint)
+
+    def save_model(self, output_dir):
+        self.save_model_calls.append(output_dir)
 
 
 class _FakePeftModel:
@@ -316,7 +320,7 @@ class _FakeAutoTokenizer:
 
 class _FakeAutoModelForCausalLM:
     instance = _FakePeftModel()
-    last_from_pretrained_kwargs: dict = {}
+    last_from_pretrained_kwargs: ClassVar[dict] = {}
 
     @classmethod
     def from_pretrained(cls, name, **kwargs):
@@ -324,10 +328,25 @@ class _FakeAutoModelForCausalLM:
         return cls.instance
 
 
-class _FakeDataCollator:
-    def __init__(self, tokenizer=None, mlm=False):
+class _FakeDataCollatorForSeq2Seq:
+    """Mimics ``DataCollatorForSeq2Seq`` label semantics: pre-existing
+    ``labels`` (with ``-100`` prompt masks) are preserved verbatim and only
+    padding positions are filled with ``label_pad_token_id``. The real
+    ``DataCollatorForLanguageModeling`` instead overwrites labels with
+    ``input_ids``, destroying the prompt mask, so it must not be used here.
+    """
+
+    def __init__(self, tokenizer=None, label_pad_token_id=-100, pad_to_multiple_of=None):
         self.tokenizer = tokenizer
-        self.mlm = mlm
+        self.label_pad_token_id = label_pad_token_id
+        self.pad_to_multiple_of = pad_to_multiple_of
+
+    def __call__(self, features):
+        longest = max(len(f["input_ids"]) for f in features)
+        return {
+            key: [list(f[key]) + [pad] * (longest - len(f[key])) for f in features]
+            for key, pad in (("input_ids", 0), ("attention_mask", 0), ("labels", self.label_pad_token_id))
+        }
 
 
 @pytest.fixture()
@@ -353,7 +372,7 @@ def fake_ml_stack(monkeypatch: pytest.MonkeyPatch):
         AutoModelForCausalLM=_FakeAutoModelForCausalLM,
         TrainingArguments=_FakeTrainingArguments,
         Trainer=_FakeTrainer,
-        DataCollatorForLanguageModeling=_FakeDataCollator,
+        DataCollatorForSeq2Seq=_FakeDataCollatorForSeq2Seq,
     )
     peft_mod = types.SimpleNamespace(
         LoraConfig=_FakeLoraConfig,
@@ -385,9 +404,49 @@ def _write_dataset(tmp_path: Path) -> tuple[Path, Path]:
     return data, tmp_path / "out"
 
 
+class _DistinctIdsTokenizer:
+    """Chat-template stub with role-specific token ids so prompt vs assistant
+    tokens are distinguishable after collation. Non-assistant turns -> [1];
+    the assistant turn renders as the generation marker [9] followed by
+    reply tokens [2, 3], matching how a real template shares the marker
+    between the prompt (``add_generation_prompt=True``) and full encoding.
+    """
+
+    chat_template = "{{ fake }}"
+
+    def apply_chat_template(self, messages, tokenize=True, add_generation_prompt=False, **kwargs):
+        ids: list[int] = []
+        for message in messages:
+            ids.extend([9, 2, 3] if message["role"] == "assistant" else [1])
+        if add_generation_prompt:
+            ids.append(9)
+        return ids
+
+
+def _write_variable_length_dataset(tmp_path: Path) -> Path:
+    data = tmp_path / "data"
+    data.mkdir()
+    train = data / "train.jsonl"
+    train.write_text(
+        json.dumps({"messages": [{"role": "user", "content": "q1"}, {"role": "assistant", "content": "a1"}]}) + "\n"
+        + json.dumps(
+            {
+                "messages": [
+                    {"role": "system", "content": "s"},
+                    {"role": "user", "content": "q2"},
+                    {"role": "assistant", "content": "a2"},
+                ]
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return data
+
+
 def test_run_training_builds_trainer_and_lora_from_fakes(fake_ml_stack, tmp_path: Path, monkeypatch):
     monkeypatch.setattr(_FakeAutoTokenizer, "instance", _FakeTokenizer())
-    model = _FakeAutoModelForCausalLM.instance = _FakePeftModel()
+    _FakeAutoModelForCausalLM.instance = _FakePeftModel()
     data, out = _write_dataset(tmp_path)
 
     argv = [
@@ -426,14 +485,49 @@ def test_run_training_builds_trainer_and_lora_from_fakes(fake_ml_stack, tmp_path
     assert json.loads(Path(targs["deepspeed"]).read_text(encoding="utf-8"))["zero_optimization"]["stage"] == 2
     assert len(trainer.kwargs["train_dataset"]) == 2
     assert len(trainer.kwargs["eval_dataset"]) == 1
-    collator = trainer.kwargs["data_collator"]
-    assert isinstance(collator, _FakeDataCollator) and collator.mlm is False
     assert trainer.kwargs["processing_class"] is _FakeAutoTokenizer.instance
 
-    # train + resume passthrough + rank-safe save
+    # train + resume passthrough + final save wiring
     assert trainer.train_resume_calls == [None]
-    assert model.saved == [out]
+    assert trainer.save_model_calls == [str(out)]
     assert _FakeAutoTokenizer.instance.saved == [out]
+
+
+def test_run_training_uses_seq2seq_collator_preserving_prompt_masks(fake_ml_stack, tmp_path: Path, monkeypatch):
+    """DataCollatorForLanguageModeling overwrites labels with input_ids, which
+    would un-mask every prompt token. The Seq2Seq collator must preserve the
+    ``-100`` prompt masks and pad labels only at padded positions."""
+    monkeypatch.setattr(_FakeAutoTokenizer, "instance", _FakeTokenizer())
+    data = _write_variable_length_dataset(tmp_path)
+    out = tmp_path / "out"
+
+    peft_entry.main(["--model", "mock-only", "--data-dir", str(data), "--output-dir", str(out)])
+
+    collator = _FakeTrainer.last.kwargs["data_collator"]
+    assert isinstance(collator, _FakeDataCollatorForSeq2Seq)
+    assert collator.label_pad_token_id == -100
+    assert collator.tokenizer is _FakeAutoTokenizer.instance
+
+    tokenizer = _DistinctIdsTokenizer()
+    examples = peft_entry.tokenize_examples(
+        peft_entry.load_examples(peft_entry.read_jsonl(data / "train.jsonl")), tokenizer, max_seq_length=64
+    )
+    batch = collator(examples)
+
+    # non-assistant turns -> [1], assistant turn -> [9, 2, 3] (marker + reply).
+    # short example [1, 9, 2, 3] pads to length 5; long example [1, 1, 9, 2, 3].
+    short, long = batch["input_ids"]
+    assert long == [1, 1, 9, 2, 3]
+    assert short == [1, 9, 2, 3, 0]
+    assert batch["attention_mask"] == [[1, 1, 1, 1, 0], [1, 1, 1, 1, 1]]
+    # prompt tokens (plus generation marker) stay masked after collation ...
+    assert batch["labels"][0][:2] == [-100, -100]
+    assert batch["labels"][1][:3] == [-100, -100, -100]
+    # ... assistant reply tokens are supervised and equal the input ids ...
+    assert batch["labels"][0][2:4] == short[2:4] == [2, 3]
+    assert batch["labels"][1][3:] == long[3:] == [2, 3]
+    # ... and only the pad position carries the label pad id.
+    assert batch["labels"][0][4:] == [-100]
 
 
 def test_run_training_passes_resume_checkpoint(fake_ml_stack, tmp_path: Path, monkeypatch):
@@ -452,19 +546,38 @@ def test_run_training_passes_resume_checkpoint(fake_ml_stack, tmp_path: Path, mo
     assert trainer.train_resume_calls == [str(ckpt)]
 
 
-def test_save_adapter_and_tokenizer_is_rank_safe(fake_ml_stack, tmp_path: Path, monkeypatch):
+def test_save_final_adapter_and_tokenizer_is_rank_safe(fake_ml_stack, tmp_path: Path, monkeypatch):
+    """trainer.save_model must run on every rank (sharded state gathering);
+    only rank 0 writes the tokenizer files."""
     out = tmp_path / "adapters"
-    model = _FakePeftModel()
     tokenizer = _FakeTokenizer()
 
+    trainer = _FakeTrainer(args=_FakeTrainingArguments(output_dir=str(out)))
     monkeypatch.setenv("RANK", "0")
-    peft_entry.save_adapter_and_tokenizer(out, model, tokenizer)
-    assert model.saved == [out] and tokenizer.saved == [out]
+    peft_entry.save_final_adapter_and_tokenizer(trainer, out, tokenizer)
+    assert trainer.save_model_calls == [str(out)]
+    assert tokenizer.saved == [out]
 
-    model2, tokenizer2 = _FakePeftModel(), _FakeTokenizer()
+    trainer2 = _FakeTrainer(args=_FakeTrainingArguments(output_dir=str(out)))
+    tokenizer2 = _FakeTokenizer()
     monkeypatch.setenv("RANK", "1")
-    peft_entry.save_adapter_and_tokenizer(out, model2, tokenizer2)
-    assert model2.saved == [] and tokenizer2.saved == []
+    peft_entry.save_final_adapter_and_tokenizer(trainer2, out, tokenizer2)
+    assert trainer2.save_model_calls == [str(out)]
+    assert tokenizer2.saved == []
+
+
+def test_run_training_fsdp_uses_full_shard_auto_wrap(fake_ml_stack, tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(_FakeAutoTokenizer, "instance", _FakeTokenizer())
+    data, out = _write_dataset(tmp_path)
+    peft_entry.main(
+        ["--model", "m", "--data-dir", str(data), "--output-dir", str(out), "--fsdp"]
+    )
+    targs = _FakeTrainer.last.kwargs["args"].kwargs
+    assert targs["fsdp"] == "full_shard auto_wrap"
+
+    out2 = tmp_path / "out-nofsdp"
+    peft_entry.main(["--model", "m", "--data-dir", str(data), "--output-dir", str(out2)])
+    assert "fsdp" not in _FakeTrainer.last.kwargs["args"].kwargs
 
 
 def test_run_training_requires_chat_template(fake_ml_stack, tmp_path: Path, monkeypatch):
