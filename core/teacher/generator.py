@@ -128,10 +128,12 @@ class _Outcome(NamedTuple):
 def _load_existing_raw(raw_path: Path, *, resume: bool) -> _ExistingRaw:
     """Read existing records, repairing a trailing incomplete line in place.
 
-    An interrupted append leaves a final line without its newline. That partial
-    line is truncated away (it was never durably written) and reported so the
-    resume is auditable. Complete lines that fail to parse are preserved as-is
-    and only excluded from the dedup index.
+    An interrupted append leaves a final line without its newline. If that tail
+    is still valid JSON the record is preserved and only the missing newline
+    separator is appended; otherwise the invalid partial tail is truncated away
+    (it was never durably written) and reported so the resume is auditable.
+    Neither repair rewrites earlier bytes. Complete lines that fail to parse
+    are preserved as-is and only excluded from the dedup index.
     """
     if not raw_path.exists():
         return _ExistingRaw(0, set())
@@ -140,9 +142,17 @@ def _load_existing_raw(raw_path: Path, *, resume: bool) -> _ExistingRaw:
     recovered = 0
     if data and not data.endswith(b"\n"):
         cut = data.rfind(b"\n") + 1  # 0 when the whole file is one partial line
-        recovered = len(data) - cut
-        raw_path.write_bytes(data[:cut])
-        data = data[:cut]
+        tail = data[cut:]
+        try:
+            json.loads(tail.decode("utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            with raw_path.open("r+b") as fh:
+                fh.truncate(cut)
+            recovered = len(tail)
+        else:
+            with raw_path.open("ab") as fh:
+                fh.write(b"\n")
+        data = raw_path.read_bytes()
 
     lines = 0
     ids: set[str] = set()

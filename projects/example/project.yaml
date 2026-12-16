@@ -16,8 +16,8 @@ models:
     preset: lora_3b_4b_bf16
 
 teacher:
-  base_url: http://127.0.0.1:1235/v1
-  model: auto
+  base_url: http://localhost:4000/v1
+  model: Qwen/Qwen3-8B
   temperature: 0.2
   max_tokens: 384
 

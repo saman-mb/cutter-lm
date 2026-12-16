@@ -294,6 +294,58 @@ def test_generate_dataset_recovers_from_incomplete_trailing_line(project, monkey
     assert progress["total_records"] == 5
 
 
+def test_generate_dataset_truncates_multibyte_partial_tail_without_losing_earlier_bytes(project, monkeypatch):
+    _install_teacher(monkeypatch, FakeTeacher())
+    raw_path = project.data_dir / RAW_FILENAME
+    project.data_dir.mkdir(parents=True, exist_ok=True)
+    complete = b'{"id": "legacy-1", "category": "create", "messages": []}\n'
+    # An interrupted write stops mid-multibyte character; the partial line is
+    # invalid JSON and must be truncated away without touching earlier bytes.
+    # 11 ASCII bytes + 3 bytes of \u4f60 + 2 of 3 bytes of \u597d: cut mid-character.
+    partial = '{"reply": "\u4f60\u597d"}'.encode("utf-8")[:16]
+    assert partial[:11] == b'{"reply": "'
+    assert partial[11:] == "\u4f60".encode("utf-8") + "\u597d".encode("utf-8")[:2]
+    with pytest.raises(UnicodeDecodeError):
+        partial.decode("utf-8")
+    raw_path.write_bytes(complete + partial)
+    assert len(partial) == 16
+
+    raw_path = generate_dataset(project, count=5)
+
+    data = raw_path.read_bytes()
+    assert data.startswith(complete)
+    assert data.endswith(b"\n")
+    progress = _read_progress(project)
+    assert progress["recovered_partial_lines"] == 16
+    assert progress["accepted"] == 3
+    assert progress["total_records"] == 4
+
+
+def test_generate_dataset_resume_preserves_valid_final_record_missing_newline(project, monkeypatch):
+    _install_teacher(monkeypatch, FakeTeacher())
+    generate_dataset(project, count=5, categories=["revise"])
+    raw_path = project.data_dir / RAW_FILENAME
+    preserved = raw_path.read_bytes()
+    # Simulate an interruption that left a valid JSON final record without its
+    # trailing newline; resume must keep the record and append the separator.
+    raw_path.write_bytes(preserved[:-1])
+
+    resume_teacher = _install_teacher(monkeypatch, FakeTeacher())
+    generate_dataset(project, count=5)
+
+    data = raw_path.read_bytes()
+    assert data.startswith(preserved)
+    assert data.endswith(b"\n")
+    progress = _read_progress(project)
+    assert progress["recovered_partial_lines"] == 0
+    assert progress["resumed_existing_records"] == 1
+    assert progress["duplicate"] == 2  # the preserved record plus the batch whitespace dup
+    assert progress["accepted"] == 2
+    assert progress["rejected"] == 1
+    assert len(resume_teacher.calls) == 3  # the preserved scenario never re-hits the teacher
+    assert len(_read_records(raw_path)) == 3
+
+
 def test_generate_dataset_counts_teacher_errors_without_stopping(project, monkeypatch, capsys):
     teacher = FakeTeacher()
     original_complete = teacher.complete
