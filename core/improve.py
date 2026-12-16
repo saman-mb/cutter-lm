@@ -17,7 +17,7 @@ validation split.
 Validation report schema (the only accepted shape):
 {
   "source": "validation",            # exactly "validation"; test/benchmark rejected
-  "split": "validation",             # non-empty split label
+  "split": "validation",             # "valid" or "validation" only; test/holdout/train rejected
   "model_dir": "<parent model dir>", # non-empty; the child train must differ from it
   "cases": [                         # non-empty list, unique non-empty string ids
       {"id": str, "category": str, "passed": bool}, ...
@@ -36,6 +36,10 @@ MAX_BUDGET = 1000
 
 # The only report source allowed to steer an improvement round.
 _ALLOWED_SOURCE = "validation"
+
+# Splits allowed to steer an improvement round; a validation source paired with any
+# other split (test/heldout/benchmark/train) is a split leak and is rejected.
+_ALLOWED_SPLITS = frozenset({"valid", "validation"})
 
 
 def _validate_budget(budget: Any) -> None:
@@ -56,8 +60,10 @@ def _validate_report(validation: Any) -> list[dict[str, Any]]:
             "(final benchmark/test sources are never allowed)"
         )
     split = validation.get("split")
-    if not isinstance(split, str) or not split:
-        raise ValueError("validation report must include a non-empty 'split'")
+    if not isinstance(split, str) or split not in _ALLOWED_SPLITS:
+        raise ValueError(
+            f"validation report split must be one of {sorted(_ALLOWED_SPLITS)}; got {split!r}"
+        )
     model_dir = validation.get("model_dir")
     if not isinstance(model_dir, str) or not model_dir:
         raise ValueError("validation report must include a non-empty 'model_dir'")
@@ -138,9 +144,14 @@ def plan_improvement(validation: dict[str, Any], *, budget: int = MAX_BUDGET) ->
     }
 
 
-def _validate_generated(records: Any, validation_ids: set[str]) -> int:
+def _validate_generated(records: Any, validation_ids: set[str], *, budget: int) -> int:
     if not isinstance(records, list) or not records:
         raise ValueError("generate must return a non-empty list of new records")
+    if len(records) > budget:
+        raise ValueError(
+            f"generate returned {len(records)} records, exceeding the requested budget of {budget}; "
+            "improvement samples must stay within the bounded budget"
+        )
     seen: set[str] = set()
     for record in records:
         if not isinstance(record, dict):
@@ -158,10 +169,13 @@ def _validate_generated(records: Any, validation_ids: set[str]) -> int:
     return len(records)
 
 
-def _validate_evaluation(cases: Any, validation_ids: set[str]) -> dict[str, dict[str, Any]]:
-    """Post-improvement evaluation must score exactly the same validation IDs (paired delta)."""
+def _validate_evaluation(
+    cases: Any, baseline_cases: list[dict[str, Any]], validation: dict[str, Any]
+) -> dict[str, dict[str, Any]]:
+    """Evaluate must score exactly the same validation cases (paired, per-case same split/category)."""
     if not isinstance(cases, list) or not cases:
         raise ValueError("evaluate must return a non-empty list of scored cases")
+    baseline_by_id = {case["id"]: case for case in baseline_cases}
     by_id: dict[str, dict[str, Any]] = {}
     for case in cases:
         if not isinstance(case, dict):
@@ -173,10 +187,24 @@ def _validate_evaluation(cases: Any, validation_ids: set[str]) -> dict[str, dict
             raise TypeError(f"evaluated case '{cid}': passed must be a bool")
         if cid in by_id:
             raise ValueError(f"duplicate evaluated case id '{cid}'")
+        baseline = baseline_by_id.get(cid)
+        if baseline is not None:
+            if case.get("category") != baseline["category"]:
+                raise ValueError(
+                    f"evaluated case '{cid}': category {case.get('category')!r} differs from the "
+                    f"validation case category {baseline['category']!r}; paired deltas require "
+                    "the same category per case"
+                )
+            if case.get("split") != validation["split"]:
+                raise ValueError(
+                    f"evaluated case '{cid}': split {case.get('split')!r} differs from the "
+                    f"validation split {validation['split']!r}; evaluation must stay on the "
+                    "same split per case"
+                )
         by_id[cid] = case
-    if set(by_id) != validation_ids:
-        missing = sorted(validation_ids - set(by_id))
-        extra = sorted(set(by_id) - validation_ids)
+    if set(by_id) != set(baseline_by_id):
+        missing = sorted(set(baseline_by_id) - set(by_id))
+        extra = sorted(set(by_id) - set(baseline_by_id))
         raise ValueError(
             f"evaluate must score the exact validation case ids (missing={missing}, extra={extra}); "
             "no final benchmark/test feedback is permitted"
@@ -238,10 +266,11 @@ def run_improvement(
     """Run one bounded improvement round: generate -> train -> evaluate, each callback once.
 
     `generate(plan)` returns independent new records (ids must not collide with
-    validation ids), `train(parent_model_dir, records)` returns the child model dir
+    validation ids and the count must not exceed `budget`, checked before train),
+    `train(parent_model_dir, records)` returns the child model dir
     (must differ from the parent, so the parent is never overwritten), and
-    `evaluate(child_model_dir)` scores the exact same validation case IDs so the
-    reported delta is paired. A no-op plan (budget 0 or no validation failures)
+    `evaluate(child_model_dir)` scores the exact same validation case IDs with the
+    same per-case split and category so the reported delta is paired. A no-op plan (budget 0 or no validation failures)
     returns before any callback runs. Final benchmark/test data is never used.
     """
     _validate_budget(budget)
@@ -268,7 +297,7 @@ def run_improvement(
         return result
 
     records = generate(plan)
-    result["generated"] = _validate_generated(records, validation_ids)
+    result["generated"] = _validate_generated(records, validation_ids, budget=budget)
 
     child = train(parent, records)
     if not isinstance(child, str) or not child:
@@ -277,7 +306,7 @@ def run_improvement(
         raise ValueError("trained child model dir must not overwrite the parent model dir")
     result["child_model_dir"] = child
 
-    improved_by_id = _validate_evaluation(evaluate(child), validation_ids)
+    improved_by_id = _validate_evaluation(evaluate(child), cases, validation)
     delta = _paired_delta(cases, improved_by_id)
     result.update(delta)
     return result

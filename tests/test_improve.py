@@ -9,6 +9,10 @@ def _case(id: str, category: str, passed: bool) -> dict:
     return {"id": id, "category": category, "passed": passed}
 
 
+def _eval_case(id: str, category: str, passed: bool, *, split: str = "validation") -> dict:
+    return {"id": id, "category": category, "passed": passed, "split": split}
+
+
 def _validation(*, source: str = "validation", split: str = "validation", model_dir: str = "models/parent") -> dict:
     return {
         "source": source,
@@ -112,6 +116,17 @@ def test_plan_rejects_missing_split():
         plan_improvement(validation, budget=10)
 
 
+@pytest.mark.parametrize("split", ["test", "heldout", "holdout", "benchmark", "train", "final"])
+def test_plan_rejects_validation_source_paired_with_disallowed_split(split):
+    with pytest.raises(ValueError):
+        plan_improvement(_validation(split=split), budget=10)
+
+
+@pytest.mark.parametrize("split", ["valid", "validation"])
+def test_plan_accepts_valid_and_validation_splits(split):
+    assert plan_improvement(_validation(split=split), budget=10)["planned_total"] == 10
+
+
 def test_plan_rejects_missing_model_dir():
     validation = _validation()
     del validation["model_dir"]
@@ -161,7 +176,7 @@ def test_run_calls_generate_train_evaluate_once_in_order():
         budget=50,
         generate=lambda plan: (calls.append("generate"), [{"id": "g1", "messages": []}])[1],
         train=lambda parent, records: (calls.append("train"), "models/child")[1],
-        evaluate=lambda child: (calls.append("evaluate"), [_case(c["id"], c["category"], True) for c in validation["cases"]])[1],
+        evaluate=lambda child: (calls.append("evaluate"), [_eval_case(c["id"], c["category"], True) for c in validation["cases"]])[1],
     )
     assert calls == ["generate", "train", "evaluate"]
     assert child["generated"] == 1
@@ -179,12 +194,12 @@ def test_run_reports_delta_on_same_validation_ids_regardless_of_order():
 
     def evaluate(child: str):
         return [
-            _case("c6", "unit_conversions", False),
-            _case("c4", "spelling", True),
-            _case("c2", "arithmetic", True),
-            _case("c1", "arithmetic", True),
-            _case("c5", "spelling", False),
-            _case("c3", "arithmetic", False),
+            _eval_case("c6", "unit_conversions", False),
+            _eval_case("c4", "spelling", True),
+            _eval_case("c2", "arithmetic", True),
+            _eval_case("c1", "arithmetic", True),
+            _eval_case("c5", "spelling", False),
+            _eval_case("c3", "arithmetic", False),
         ]
 
     out = run_improvement(validation, budget=10, generate=lambda plan: [{"id": "g1"}], train=lambda p, r: "models/child", evaluate=evaluate)
@@ -275,7 +290,7 @@ def test_run_evaluate_must_score_exact_same_validation_ids():
             budget=10,
             generate=lambda plan: [{"id": "g1"}],
             train=lambda p, r: "models/child",
-            evaluate=lambda child: [_case("c1", "arithmetic", True)],  # missing ids
+            evaluate=lambda child: [_eval_case("c1", "arithmetic", True)],  # missing ids
         )
     with pytest.raises(ValueError):
         run_improvement(
@@ -283,8 +298,80 @@ def test_run_evaluate_must_score_exact_same_validation_ids():
             budget=10,
             generate=lambda plan: [{"id": "g1"}],
             train=lambda p, r: "models/child",
-            evaluate=lambda child: [_case(cid, "arithmetic", True) for cid in ids | {"extra"}],
+            evaluate=lambda child: [_eval_case(cid, "arithmetic", True) for cid in ids | {"extra"}],
         )
+
+
+def test_run_rejects_evaluated_case_category_differing_from_validation_case():
+    validation = _validation()
+    cases = validation["cases"]
+    with pytest.raises(ValueError):
+        run_improvement(
+            validation,
+            budget=10,
+            generate=lambda plan: [{"id": "g1"}],
+            train=lambda p, r: "models/child",
+            evaluate=lambda child: [_eval_case(c["id"], "renamed", c["passed"]) for c in cases],
+        )
+
+
+def test_run_rejects_evaluated_case_split_differing_from_validation_split():
+    validation = _validation(split="valid")
+    cases = validation["cases"]
+    with pytest.raises(ValueError):
+        run_improvement(
+            validation,
+            budget=10,
+            generate=lambda plan: [{"id": "g1"}],
+            train=lambda p, r: "models/child",
+            evaluate=lambda child: [
+                {"id": c["id"], "category": c["category"], "passed": c["passed"], "split": "test"} for c in cases
+            ],
+        )
+
+
+def test_run_rejects_evaluated_case_missing_split():
+    validation = _validation()
+    cases = validation["cases"]
+    with pytest.raises(ValueError):
+        run_improvement(
+            validation,
+            budget=10,
+            generate=lambda plan: [{"id": "g1"}],
+            train=lambda p, r: "models/child",
+            evaluate=lambda child: [
+                {"id": c["id"], "category": c["category"], "passed": c["passed"]} for c in cases
+            ],
+        )
+
+
+def test_run_rejects_generated_records_over_budget_before_train():
+    calls: list[str] = []
+
+    def train(parent: str, records: list[dict]) -> str:
+        calls.append("train")
+        return "models/child"
+
+    with pytest.raises(ValueError):
+        run_improvement(
+            _validation(),
+            budget=2,
+            generate=lambda plan: [{"id": "g1"}, {"id": "g2"}, {"id": "g3"}],
+            train=train,
+            evaluate=lambda child: calls.append("evaluate") or [],
+        )
+    assert calls == []
+
+
+def test_run_accepts_generated_records_equal_to_budget():
+    out = run_improvement(
+        _validation(),
+        budget=2,
+        generate=lambda plan: [{"id": "g1"}, {"id": "g2"}],
+        train=lambda p, r: "models/child",
+        evaluate=lambda child: [_eval_case(c["id"], c["category"], True) for c in _validation()["cases"]],
+    )
+    assert out["generated"] == 2
 
 
 def test_run_rejects_budget_above_cap_before_any_callback():
