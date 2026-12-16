@@ -21,11 +21,17 @@ from core.eval.benchmark import (
     BenchmarkInputError,
     EndpointUnavailableError,
     evaluate,
+    validate_cases,
 )
 
 
 def default_cases_path() -> Path:
     return Path(__file__).resolve().parent / "cases" / "heldout.json"
+
+
+def load_cases(cases_path: Path) -> list[dict]:
+    """Load and validate a cases file as either a bare fixture array or a ``{"cases": [...]}`` wrapper."""
+    return validate_cases(json.loads(cases_path.read_text(encoding="utf-8")))
 
 
 def main() -> int:
@@ -48,13 +54,9 @@ def main() -> int:
         print(f"eval cases not found: {cases_path}")
         return 1
     try:
-        data = json.loads(cases_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        print(f"eval cases file is not valid JSON: {cases_path}: {exc}")
-        return 1
-    cases = data.get("cases", [])
-    if not isinstance(cases, list) or not cases:
-        print("eval cases file has no cases")
+        cases = load_cases(cases_path)
+    except (json.JSONDecodeError, BenchmarkInputError) as exc:
+        print(f"invalid eval cases file {cases_path}: {exc}")
         return 1
 
     project_root = Path(__file__).resolve().parents[1]

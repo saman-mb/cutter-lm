@@ -11,11 +11,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
+import os
 import time
 import urllib.error
 import urllib.request
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Deterministic request limits: greedy decoding, one attempt, fixed budgets.
 TEMPERATURE = 0.0
@@ -47,11 +51,20 @@ def percentile(sorted_values: list[float], fraction: float) -> float:
     return float(sorted_values[rank - 1])
 
 
+def _auth_headers() -> dict[str, str]:
+    """Optional bearer auth from OPENAI_API_KEY; the key value is never logged."""
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key:
+        return {}
+    logger.debug("using bearer auth from OPENAI_API_KEY")
+    return {"Authorization": f"Bearer {api_key}"}
+
+
 def _post_chat(base_url: str, body: dict[str, Any], timeout: float) -> dict[str, Any]:
     req = urllib.request.Request(
         f"{base_url.rstrip('/')}/chat/completions",
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **_auth_headers()},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -62,8 +75,12 @@ def _extract_content(payload: dict[str, Any]) -> str:
     return payload["choices"][0]["message"].get("content") or ""
 
 
-def _warmup(base_url: str, model: str, system_prompt: str, timeout: float) -> None:
-    """One separate, unmeasured request so cold-start cost stays out of metrics."""
+def _warmup(base_url: str, model: str, system_prompt: str, timeout: float) -> float:
+    """One separate request timed as cold start, so the cost stays out of case metrics.
+
+    Returns the cold-start duration in milliseconds. A malformed or unreachable
+    warmup response means the endpoint is not ready to score.
+    """
     body = {
         "model": model,
         "messages": [
@@ -74,10 +91,22 @@ def _warmup(base_url: str, model: str, system_prompt: str, timeout: float) -> No
         "max_tokens": WARMUP_MAX_TOKENS,
         "stream": False,
     }
+    start = time.perf_counter()
     try:
-        _post_chat(base_url, body, timeout)
-    except (urllib.error.URLError, TimeoutError, OSError, KeyError, IndexError, json.JSONDecodeError) as exc:
+        payload = _post_chat(base_url, body, timeout)
+        _extract_content(payload)  # a well-formed response must carry choices/message
+    except (urllib.error.URLError, TimeoutError, OSError, KeyError, IndexError, json.JSONDecodeError, TypeError) as exc:
         raise EndpointUnavailableError(f"benchmark endpoint unavailable at {base_url}: {exc}") from exc
+    return round((time.perf_counter() - start) * 1000.0, 3)
+
+
+def validate_cases(cases: Any) -> list[dict[str, Any]]:
+    """Validate a parsed cases array, accepting both a bare list and a ``{"cases": [...]}`` wrapper."""
+    if isinstance(cases, dict):
+        cases = cases.get("cases")
+    if not isinstance(cases, list) or not cases:
+        raise BenchmarkInputError("cases must be a non-empty list or an object with a 'cases' list")
+    return [_validate_case(case, i) for i, case in enumerate(cases)]
 
 
 def _validate_case(case: Any, index: int) -> dict[str, Any]:
@@ -113,7 +142,10 @@ def _parse_prediction(content: str) -> tuple[Any, str | None]:
 
 
 def _schema_valid(prediction: Any, schema: dict[str, Any] | None) -> bool | None:
-    if schema is None or not isinstance(prediction, dict):
+    """None means "no schema supplied", which must not count as a schema failure."""
+    if schema is None:
+        return None
+    if not isinstance(prediction, dict):
         return False
     import jsonschema
 
@@ -146,8 +178,8 @@ def evaluate(
     """Score cases against an OpenAI-compatible endpoint and return the JSON report."""
     if not isinstance(cases, list) or not cases:
         raise BenchmarkInputError("cases must be a non-empty list")
-    cases = [_validate_case(case, i) for i, case in enumerate(cases)]
-    _warmup(base_url, model, system_prompt, timeout)
+    cases = validate_cases(cases)
+    cold_start_ms = _warmup(base_url, model, system_prompt, timeout)
 
     case_results: list[dict[str, Any]] = []
     usage_tokens: list[int] = []
@@ -208,6 +240,7 @@ def evaluate(
         case_results.append(result)
 
     metrics = _aggregate(case_results, usage_tokens, usage_seen, schema)
+    metrics["cold_start_ms"] = cold_start_ms
     return {
         "benchmark_hash": canonical_cases_hash(cases),
         "model": model,

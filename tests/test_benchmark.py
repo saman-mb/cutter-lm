@@ -6,6 +6,7 @@ import importlib.util
 import json
 import re
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -82,7 +83,9 @@ class FakeEndpoint:
 
     def __call__(self, req, timeout=None):
         body = json.loads(req.data.decode("utf-8"))
-        self.calls.append({"url": req.full_url, "body": body, "timeout": timeout})
+        self.calls.append(
+            {"url": req.full_url, "body": body, "timeout": timeout, "headers": dict(req.headers)}
+        )
         if isinstance(self._responder, Exception):
             raise self._responder
         reply = self._responder(len(self.calls), body)
@@ -169,6 +172,59 @@ def test_evaluate_warms_up_separately_and_aggregates_all_metrics(monkeypatch):
         assert call["body"]["temperature"] == 0.0
         assert call["body"]["max_tokens"] == 384
         assert call["body"]["stream"] is False
+
+
+def test_evaluate_sends_optional_bearer_token_on_every_request(monkeypatch, caplog):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-secret-token")
+    endpoint = FakeEndpoint(_matching_responder())
+    _install(monkeypatch, endpoint)
+    with caplog.at_level("DEBUG"):
+        evaluate(CASES, base_url="http://mock/v1", model="m", system_prompt="sys", schema=None)
+
+    for call in endpoint.calls:
+        assert call["headers"].get("Authorization") == "Bearer test-secret-token"
+    # Never log the secret.
+    assert "test-secret-token" not in caplog.text
+
+
+def test_evaluate_omits_authorization_without_api_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    endpoint = FakeEndpoint(_matching_responder())
+    _install(monkeypatch, endpoint)
+    evaluate(CASES, base_url="http://mock/v1", model="m", system_prompt="sys", schema=None)
+
+    for call in endpoint.calls:
+        assert "Authorization" not in call["headers"]
+
+
+def test_evaluate_times_cold_start_separately_and_records_it(monkeypatch):
+    def responder(call_index: int, body: dict):
+        if call_index == 1:
+            return _payload("pong")
+        return _payload('{"act": "question", "intent": "password_reset"}')
+
+    endpoint = FakeEndpoint(responder)
+    # Advance a fake clock only while the warmup request is in flight, so the
+    # cold-start time is excluded from scored-case latencies.
+    ticks = {"t": 0.0}
+
+    def fake_urlopen(req, timeout=None):
+        if not endpoint.calls:  # this call is the warmup request
+            ticks["t"] += 0.25
+        return endpoint(req, timeout)
+
+    def fake_perf_counter():
+        return ticks["t"]
+
+    _install(monkeypatch, endpoint)
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("core.eval.benchmark.time.perf_counter", fake_perf_counter)
+    report = evaluate([CASES[0]], base_url="http://mock/v1", model="m", system_prompt="sys", schema=None)
+
+    assert report["metrics"]["cold_start_ms"] == pytest.approx(250.0, abs=1.0)
+    # Scored-case latency is measured independently of the warmup window.
+    assert report["cases"][0]["latency_ms"] == pytest.approx(0.0, abs=0.001)
+    assert report["metrics"]["latency_p50_ms"] == pytest.approx(0.0, abs=0.001)
 
 
 def test_evaluate_mixed_predictions_counts_failures(monkeypatch):
@@ -258,6 +314,14 @@ def test_evaluate_raises_when_endpoint_unavailable(monkeypatch):
     assert len(endpoint.calls) == 1  # only the warmup was attempted
 
 
+def test_evaluate_rejects_malformed_warmup_response(monkeypatch):
+    endpoint = FakeEndpoint({"no_choices": True})
+    _install(monkeypatch, endpoint)
+    with pytest.raises(EndpointUnavailableError):
+        evaluate(CASES, base_url="http://mock/v1", model="m", system_prompt="sys", schema=TEST_SCHEMA)
+    assert len(endpoint.calls) == 1
+
+
 def test_evaluate_records_per_case_request_errors(monkeypatch):
     def responder(call_index: int, body: dict):
         if call_index == 1:
@@ -281,6 +345,24 @@ def test_evaluate_rejects_malformed_cases():
         evaluate([{"id": "bad"}], base_url="http://mock/v1", model="m", system_prompt="s", schema=None)
 
 
+def test_evaluate_accepts_bare_case_array(monkeypatch):
+    cases = [
+        {
+            "id": "bare-1",
+            "user_text": "hi",
+            "category": "chat",
+            "expected": {"act": "question", "intent": "x"},
+        }
+    ]
+    endpoint = FakeEndpoint(
+        lambda call_index, body: _payload("pong" if call_index == 1 else '{"act": "question", "intent": "x"}')
+    )
+    _install(monkeypatch, endpoint)
+    report = evaluate(cases, base_url="http://mock/v1", model="m", system_prompt="sys", schema=None)
+    assert report["benchmark_hash"] == canonical_cases_hash(cases)
+    assert report["cases"][0]["passed"] is True
+
+
 # --- score_cases.py script ---------------------------------------------------
 
 
@@ -302,6 +384,25 @@ def _write_fixture(tmp_path: Path) -> tuple[Path, Path]:
 def test_script_default_cases_path_is_heldout_sibling():
     module = _load_score_script()
     assert module.default_cases_path() == REPO_ROOT / "projects" / "example" / "evals" / "cases" / "heldout.json"
+
+
+def test_script_loads_wrapped_and_bare_case_fixtures(tmp_path: Path):
+    module = _load_score_script()
+    wrapped = tmp_path / "wrapped.json"
+    wrapped.write_text(json.dumps({"cases": CASES}), encoding="utf-8")
+    bare = tmp_path / "bare.json"
+    bare.write_text(json.dumps(CASES), encoding="utf-8")
+    assert module.load_cases(wrapped) == CASES
+    assert module.load_cases(bare) == CASES
+
+
+def test_script_rejects_malformed_cases_file(tmp_path: Path):
+    module = _load_score_script()
+    for index, bad in enumerate(({"cases": []}, {"cases": {"id": "not-a-list"}}, ["not-a-case"], [1])):
+        bad_file = tmp_path / f"bad-{index}.json"
+        bad_file.write_text(json.dumps(bad), encoding="utf-8")
+        with pytest.raises(BenchmarkInputError):
+            module.load_cases(bad_file)
 
 
 def test_script_writes_results_json_and_metric_patterns(tmp_path: Path, monkeypatch, capsys):
