@@ -390,6 +390,7 @@ def run_lora_train(
     run_dir.mkdir(parents=True, exist_ok=True)
     adapter_dir = run_dir / "adapters"
     adapter_dir.mkdir()
+    lora_cfg["adapter_path"] = str(adapter_dir)
     cfg_path = run_dir / "lora_config.yaml"
     cfg_path.write_text(yaml.safe_dump(lora_cfg, sort_keys=False))
 

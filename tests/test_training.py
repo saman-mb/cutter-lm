@@ -237,7 +237,7 @@ def test_dry_run_records_dry_run_status_and_reproducibility_manifest(
     ).read_text()
 
 
-def test_config_data_path_is_the_immutable_snapshot_inputs(monkeypatch, tmp_path: Path):
+def test_config_paths_are_isolated_in_run(monkeypatch, tmp_path: Path):
     """mlx_lm must train from the run-local snapshot, never the live data dir."""
     project = _make_project(monkeypatch, tmp_path)
     _fake_popen(monkeypatch, _LOG_LINES)
@@ -246,6 +246,7 @@ def test_config_data_path_is_the_immutable_snapshot_inputs(monkeypatch, tmp_path
     cfg = yaml.safe_load((run_dir / "lora_config.yaml").read_text())
     data_dir = Path(cfg["data"])
     assert data_dir == run_dir / "inputs"
+    assert Path(cfg["adapter_path"]) == run_dir / "adapters"
     assert (data_dir / "train.jsonl").is_file()
     assert (data_dir / "valid.jsonl").is_file()
 
