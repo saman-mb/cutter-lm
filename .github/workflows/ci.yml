@@ -10,5 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra dev
+      - run: uv sync --locked --extra dev
+      - run: uv run ruff check core projects tests
       - run: uv run pytest -q
+      - run: uv run cutter quickstart --dry-run
+      - run: uv run python projects/example/evals/build_cases.py --check
+      - run: cargo test --locked --manifest-path examples/neap/Cargo.toml

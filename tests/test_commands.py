@@ -13,6 +13,16 @@ def test_quickstart_plan(capsys):
     assert plan["model"] == "qwen3-0.6b"
 
 
+def test_quickstart_dashboard_project():
+    from core.config import load_project
+    from core.registry.server import _list_projects
+
+    project = load_project("example-quickstart")
+    assert project.root.name == "example"
+    assert project.name == "example-quickstart"
+    assert project.name in _list_projects(project.root.parent.parent)
+
+
 def test_doctor(capsys):
     assert main(["doctor"]) == 0
     assert "hardware" in json.loads(capsys.readouterr().out)

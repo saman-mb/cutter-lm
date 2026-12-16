@@ -108,6 +108,10 @@ class ProjectConfig:
 
 
 def load_project(name: str, repo_root: Path = REPO_ROOT) -> ProjectConfig:
+    if name == "example-quickstart":
+        from dataclasses import replace
+
+        return replace(load_project("example", repo_root), name=name)
     project_root = repo_root / "projects" / name
     cfg_path = project_root / "project.yaml"
     if not cfg_path.exists():

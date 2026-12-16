@@ -29,9 +29,10 @@ def _list_projects(repo_root: Path) -> list[str]:
     proj_dir = repo_root / "projects"
     if not proj_dir.exists():
         return []
-    return sorted(
-        p.name for p in proj_dir.iterdir() if p.is_dir() and not p.name.startswith("_") and (p / "project.yaml").exists()
-    )
+    projects = {p.name for p in proj_dir.iterdir() if p.is_dir() and not p.name.startswith("_") and (p / "project.yaml").exists()}
+    if "example" in projects:
+        projects.add("example-quickstart")
+    return sorted(projects)
 
 
 def _build_live_payload(repo_root: Path, project_name: str, projects: list[str]) -> dict[str, Any]:

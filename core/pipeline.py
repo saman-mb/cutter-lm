@@ -5,7 +5,7 @@ import os
 from argparse import Namespace
 from dataclasses import replace
 
-from core.config import ProjectConfig
+from core.config import REPO_ROOT, ProjectConfig
 from core.eval.runner import run_eval
 from core.export.fuse import fuse_and_quantize
 from core.hardware import doctor
@@ -24,7 +24,10 @@ def run_pipeline(project: ProjectConfig, args: Namespace) -> int:
         raise ValueError("No model recommendation; choose --model")
     spec = project.model_spec(model)
     preset = args.preset or ("quickstart" if quick else spec["preset"])
-    stages = ([] if quick else ["generate"]) + ["filter", "train", "export", "evaluate"]
+    gateway = args.gateway_model or os.environ.get("CUTTER_GATEWAY_MODEL")
+    stages = ([] if quick else ["generate"]) + ["filter", "train", "export"]
+    if gateway or not quick:
+        stages.append("evaluate")
     plan = {"project": project.name, "model": model, "preset": preset, "stages": stages}
     if args.dry_run:
         print(json.dumps(plan))
@@ -41,8 +44,6 @@ def run_pipeline(project: ProjectConfig, args: Namespace) -> int:
     state.mkdir(parents=True, exist_ok=True)
     pointer = state / "trained.json"
     inputs = [data / "train.jsonl", data / "valid.jsonl", project.root / "project.yaml"]
-    from core.config import REPO_ROOT
-
     inputs.append(REPO_ROOT / "configs" / f"{preset}.yaml")
     if not args.resume:
         pointer.unlink(missing_ok=True)
@@ -56,13 +57,12 @@ def run_pipeline(project: ProjectConfig, args: Namespace) -> int:
     if not adapter.is_file():
         raise FileNotFoundError("Missing saved adapter; rerun without --resume")
     fuse_and_quantize(project, run_id)
-    gateway = args.gateway_model or os.environ.get("CUTTER_GATEWAY_MODEL")
     if not gateway:
         print(
-            f"Export ready at {run}. Register it with the gateway, then rerun with "
+            f"Export ready at {run}. Evaluation not run. Register it with the gateway, then rerun with "
             "--resume --gateway-model ALIAS to evaluate."
         )
-        return 2
+        return 0 if quick else 2
     result = run_eval(
         project,
         run_id,

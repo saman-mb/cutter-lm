@@ -7,42 +7,39 @@
 
 > Frontier models do everything thinly. A cutter does a few jobs well.
 
-**cutter-lm** fine-tunes small specialist models on Apple Silicon so they run on phones, Raspberry Pis, and other low-memory devices. You pick a narrow task set, generate contract-checked training data from a local teacher, LoRA-train a tiny base, fuse and quantize, then eval until the specialist is sharp enough to ship.
-
-It is the training half of a local stack. Pair it with [neap](https://github.com/saman-mb/neap) when you want that specialist held to a hard action catalog inside a mobile or embedded app.
-
-- Synthetic data from a local OpenAI-compatible teacher (LM Studio / `mlx_lm.server`).
-- Leakage firewall so eval cases do not leak into train.
-- BF16 LoRA, single-pass fuse + 4-bit/8-bit MLX export, run ledger and leaderboard.
+**cutter-lm** trains specialist language models on your own data. Start with a task router on Apple Silicon, or use the optional [Transformers + PEFT backend](docs/distributed.md) for other hardware and distributed training. The seven recipes are examples, not benchmark claims.
 
 ## Quickstart
 
-```bash
-make setup
-make test
-```
-
-### Run the example specialist pipeline (`Qwen3-0.6B` / `Qwen3-1.7B`)
-
-`projects/example/` is a self-contained task-router project. Its prompts, schema, seeds, and held-out eval cases all live in this repository.
+From a source checkout with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-# 1. Start an OpenAI-compatible teacher (LM Studio or mlx_lm.server) on port 1235
-make generate PROJECT=example N=4000
-
-# 2. Validate against the project schema and invariants, drop held-out eval cases, and split
-make filter PROJECT=example
-
-# 3. BF16 LoRA train on Apple Silicon
-make train PROJECT=example MODEL=qwen3-0.6b
-make train PROJECT=example MODEL=qwen3-1.7b
-
-# 4. Fuse the adapter and quantize to 4-bit MLX
-make fuse PROJECT=example RUN=latest
-
-# 5. Serve the fused model and run the in-repo eval command
-make eval PROJECT=example RUN=latest
+uv sync --locked --extra dev
+uv run cutter doctor
+uv run cutter recipes list
+uv run cutter demo                       # labelled fixture, no inference
+uv run cutter quickstart --dry-run
+uv run cutter quickstart                 # MLX: train and export
+uv run cutter dashboard --project example-quickstart --live
 ```
+
+Open http://127.0.0.1:8095. Quickstart uses 256 bundled examples and a short Qwen3-0.6B LoRA preset. Allow roughly 1.5 GB for the initial checkpoint plus space for snapshots and exports. Set `HF_HUB_OFFLINE=1` if cached. No teacher or model upload is required. The dashboard includes local prompts and paths: keep it private.
+
+**Inference is separate.** Register the exported model with your OpenAI-compatible gateway, set `OPENAI_API_KEY` if required, then run `uv run cutter quickstart --resume --gateway-model YOUR_ALIAS` for the smoke evaluation. The default gateway is `http://localhost:4000/v1`. A successful export alone does not verify inference.
+
+## From data to evaluation
+
+```bash
+uv run cutter import data.csv --project example --preview
+uv run cutter filter --project example
+uv run cutter train --project example --model qwen3-0.6b
+uv run cutter export --project example --formats mlx4 mlx8
+uv run cutter eval --project example --gateway-model YOUR_ALIAS
+uv run cutter compare base/results.json tuned/results.json
+uv run cutter report tuned/results.json --output share --baseline base/results.json
+```
+
+Remove `--preview` to import. For synthetic training, configure the teacher gateway alias in the project and inspect `uv run cutter run example --dry-run`. Use `cutter improve validation.json` to **plan** a bounded data top-up, never using final benchmark feedback. [Flagship protocol](docs/flagship.md) · [Exports](docs/exports.md) · [Private-by-default publishing](docs/publishing.md) · [iOS](examples/ios/README.md) · [Raspberry Pi](examples/raspberry-pi/README.md) · [neap adapter](examples/neap).
 
 ### Add a new fine-tuning project
 
@@ -59,7 +56,7 @@ Edit `projects/my-agent/project.yaml`, `schema/`, `prompts/`, and `generators/sc
   - `quality/` — JSON Schema validation, project invariant checks, exact + fuzzy n-gram eval-leakage firewall, and stratified `train.jsonl` / `valid.jsonl` splitting.
   - `train/` — BF16 LoRA runner wrapping `mlx_lm.lora` (`mask_prompt: true`, deterministic seeds, run manifests).
   - `export/` — Single-pass adapter fusion + 4-bit/8-bit MLX quantization (`mlx_lm.fuse`) + SHA-256 manifest + optional Hugging Face upload.
-  - `eval/` — Ephemeral `mlx_lm.server` lifecycle + pluggable external eval runner so every target repo keeps its own authoritative eval suite.
+  - `eval/` — Gateway-backed scoring + pluggable external eval runner so every target repo keeps its own authoritative eval suite.
   - `registry/` — Append-only `registry/runs.jsonl` and auto-generated `registry/LEADERBOARD.md`.
 - **`configs/`** — Reusable hardware & LoRA presets (`0.6b`, `1.7b`, `3b/4b` BF16 LoRA).
 - **`projects/`** — Isolated per-project workspaces (`_template/` for scaffolding; `example/` as a self-contained reference project).
