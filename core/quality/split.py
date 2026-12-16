@@ -168,6 +168,23 @@ def stratified_split(
             else:
                 train.extend(group)
 
+    # Large families can overshoot every category quota at once. Return whole
+    # groups to training while that moves us closer to the global target.
+    target = round(len(records) * valid_ratio)
+    if len(valid) > target:
+        move = set()
+        remaining = len(valid)
+        groups = build_groups(valid)
+        while groups and remaining > target:
+            members = min(groups, key=lambda group: abs(remaining - len(group) - target))
+            groups.remove(members)
+            after = remaining - len(members)
+            if after and abs(after - target) < abs(remaining - target):
+                move.update(members)
+                remaining = after
+        train.extend(row for i, row in enumerate(valid) if i in move)
+        valid = [row for i, row in enumerate(valid) if i not in move]
+
     if records and not valid and train:
         # Every category was too small for a valid target; move whole groups from
         # train so the validation split is never empty. Groups stay indivisible.

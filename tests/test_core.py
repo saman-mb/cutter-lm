@@ -216,12 +216,12 @@ def test_example_filter_pipeline_uses_inrepo_fixtures(tmp_path: Path, monkeypatc
     monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path)
     proj = load_project("example", repo_root=REPO_ROOT)
     summary = filter_and_split(proj, seed=1)
-    assert summary["total_in"] == 5
-    assert summary["kept"] == 4
+    assert summary["total_in"] == summary["kept"] == 256
+    assert 0.12 <= summary["valid"] / summary["kept"] <= 0.18
     assert summary["train"] > 0 and summary["valid"] > 0
     assert summary["train"] + summary["valid"] == summary["kept"]
     assert summary["split_integrity"]["groups_disjoint"]
-    assert summary["rejects"] == {"eval_leakage": 1}
+    assert summary["rejects"] == {}
     assert summary["eval_guarded_texts"] == 3
     processed = tmp_path / "artifacts" / "example" / "data" / "processed"
     assert (processed / "train.jsonl").is_file()

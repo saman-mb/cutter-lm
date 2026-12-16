@@ -254,8 +254,8 @@ def test_filter_and_split_blocks_conflicts_and_writes_reports(tmp_path: Path, mo
 
     assert summary["total_in"] == 16
     assert summary["kept"] == 10
-    assert summary["train"] == 4
-    assert summary["valid"] == 6
+    assert summary["train"] == 8
+    assert summary["valid"] == 2
     assert summary["rejects"] == {
         "heldout_family": 1,
         "eval_leakage": 1,
@@ -266,15 +266,15 @@ def test_filter_and_split_blocks_conflicts_and_writes_reports(tmp_path: Path, mo
     }
     assert summary["categories"] == {"a": 4, "b": 6}
     assert summary["groups"]["total"] == 7  # famA group + 6 singleton groups
-    assert summary["groups"]["train"] == 4
-    assert summary["groups"]["valid"] == 3  # famA group (4 records) + 2 singletons
+    assert summary["groups"]["train"] == 5
+    assert summary["groups"]["valid"] == 2
     assert summary["split_integrity"]["groups_disjoint"] is True
     assert summary["split_integrity"]["records_partitioned"] is True
     assert summary["diversity"]["unique_user_texts"] == 10
     assert summary["heldout_family_ids"] == 1
     assert summary["tokenizer"] == "supplied"
-    assert summary["token_lengths"]["train"]["count"] == 4
-    assert summary["token_lengths"]["valid"]["count"] == 6
+    assert summary["token_lengths"]["train"]["count"] == 8
+    assert summary["token_lengths"]["valid"]["count"] == 2
     assert summary["reject_examples"]["duplicate"][0]["id"] == "dup"
 
     quality = json.loads((data_dir / "quality.json").read_text(encoding="utf-8"))
