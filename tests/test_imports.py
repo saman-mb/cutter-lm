@@ -225,6 +225,49 @@ def test_hf_format_requires_explicit_format_and_optional_datasets(project: Proje
     assert rec["messages"] == [{"role": "user", "content": "hey"}, {"role": "assistant", "content": "hi"}]
 
 
+def _install_fake_datasets(monkeypatch, splits: dict) -> None:
+    fake = types.ModuleType("datasets")
+    fake.load_dataset = lambda name, *args, **kwargs: dict(splits)
+    monkeypatch.setitem(sys.modules, "datasets", fake)
+
+
+def test_hf_missing_train_split_raises_actionable_error_and_writes_nothing(project: ProjectConfig, monkeypatch):
+    # test-only dataset: the default split='train' must not silently fall back
+    _install_fake_datasets(monkeypatch, {"test": [{"input": "hey", "output": "hi"}]})
+
+    with pytest.raises(ValueError, match="no split 'train'") as excinfo:
+        import_dataset(project, "some/dataset", format="hf")
+    assert "test" in str(excinfo.value)  # available splits are listed
+    assert not _raw_path(project).exists()  # nothing written on failure
+
+
+def test_hf_missing_validation_split_raises_without_train_fallback(project: ProjectConfig, monkeypatch):
+    _install_fake_datasets(monkeypatch, {"train": [{"input": "hey", "output": "hi"}]})
+
+    with pytest.raises(ValueError, match="no split 'validation'"):
+        import_dataset(project, "some/dataset", format="hf", split="validation")
+    assert not _raw_path(project).exists()  # nothing written on failure
+
+
+def test_hf_explicit_matching_split_is_used_exactly(project: ProjectConfig, monkeypatch):
+    _install_fake_datasets(monkeypatch, {"train": [{"input": "no", "output": "pe"}], "test": [{"input": "hey", "output": "hi"}]})
+
+    result = import_dataset(project, "some/dataset", format="hf", split="test")
+    assert result["split"] == "test"
+    assert result["imported"] == 1
+    rec = _raw_rows(project)[0]
+    assert rec["split"] == "test"
+    assert rec["messages"] == [{"role": "user", "content": "hey"}, {"role": "assistant", "content": "hi"}]
+
+
+def test_hf_non_object_row_raises_type_error(project: ProjectConfig, monkeypatch):
+    _install_fake_datasets(monkeypatch, {"train": ["just a string"]})
+
+    with pytest.raises(TypeError, match="non-object row"):
+        import_dataset(project, "some/dataset", format="hf")
+    assert not _raw_path(project).exists()
+
+
 def test_hf_format_without_datasets_raises_clear_error(project: ProjectConfig, monkeypatch):
     monkeypatch.setitem(sys.modules, "datasets", None)  # simulate missing optional dependency
     with pytest.raises(ImportError, match="datasets"):

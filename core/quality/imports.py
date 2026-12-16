@@ -197,20 +197,20 @@ def _load_hf_rows(name: str, split: str) -> list[dict[str, Any]]:
         raise ImportError("format='hf' requires the optional 'datasets' package (pip install datasets)") from exc
     data = datasets.load_dataset(name)
     if isinstance(data, dict):  # DatasetDict
-        if split in data:
-            table = data[split]
-        elif "train" in data:
-            table = data["train"]
-        elif len(data) == 1:
-            table = next(iter(data.values()))
-        else:
-            raise ValueError(f"Dataset {name!r} has splits {sorted(data)}; pass one of them as split=")
+        # Exact-split lookup only: silently falling back to another split
+        # would import the wrong data (e.g. default 'train' on a test-only dataset).
+        if split not in data:
+            raise ValueError(
+                f"HF dataset {name!r} has no split {split!r}; available splits: {sorted(data)}. "
+                f"Pass one of them as split=."
+            )
+        table = data[split]
     else:
         table = data
     rows: list[dict[str, Any]] = []
     for row in table:
         if not isinstance(row, dict):
-            raise ValueError(f"HF dataset {name!r} yielded a non-object row: {type(row).__name__}")
+            raise TypeError(f"HF dataset {name!r} yielded a non-object row: {type(row).__name__}")
         rows.append(dict(row))
     return rows
 
