@@ -61,7 +61,11 @@ def _extract_items_from_file(path: Path) -> list[dict[str, Any]]:
                 if isinstance(obj.get("user_text"), str):
                     items.append({"text": obj["user_text"], "family_id": family_id})
                 for msg in obj.get("messages", []):
-                    if isinstance(msg, dict) and msg.get("role") == "user" and isinstance(msg.get("content"), str):
+                    if (
+                        isinstance(msg, dict)
+                        and msg.get("role") == "user"
+                        and isinstance(msg.get("content"), str)
+                    ):
                         items.append({"text": msg["content"], "family_id": family_id})
     else:
         for line in path.read_text(encoding="utf-8").splitlines():
@@ -109,7 +113,9 @@ class LeakageFirewall:
         family_ids: list[str] = []
         for pattern in patterns:
             expanded = Path(pattern).expanduser()
-            glob_str = str(expanded if expanded.is_absolute() or base_dir is None else (base_dir / expanded))
+            glob_str = str(
+                expanded if expanded.is_absolute() or base_dir is None else (base_dir / expanded)
+            )
             for match in sorted(glob.glob(glob_str, recursive=True)):
                 p = Path(match)
                 if p.is_file():
@@ -146,4 +152,3 @@ class LeakageFirewall:
             if union > 0 and (inter / union) >= self.jaccard_threshold:
                 return True, eval_norm
         return False, None
-
