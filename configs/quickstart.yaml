@@ -1,0 +1,19 @@
+# Quickstart preset: short CPU-friendly BF16 LoRA run over the 256-example starter set
+fine_tune_type: lora
+num_layers: -1
+batch_size: 2
+iters: 40
+val_batches: 2
+learning_rate: 1.5e-4
+steps_per_report: 10
+steps_per_eval: 20
+save_every: 20
+max_seq_length: 512
+mask_prompt: true
+grad_checkpoint: false
+seed: 42
+lora_parameters:
+  rank: 8
+  alpha: 16
+  dropout: 0.05
+  scale: 2.0
