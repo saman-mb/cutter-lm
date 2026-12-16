@@ -44,8 +44,10 @@ FINAL_ADAPTER_FILENAME = "adapters.safetensors"
 _CHECKPOINT_GLOB = "*_adapters.safetensors"
 
 # Config keys excluded from the resume fingerprint: they describe where this
-# run writes, not what it trains on, so they legitimately differ per run.
-_VOLATILE_CONFIG_KEYS = ("adapter_path", "resume_adapter_file")
+# run writes or where this run's snapshot lives, not what it trains on, so
+# they legitimately differ between run directories (the snapshot content is
+# hashed directly as train_jsonl/valid_jsonl, and prompt hashes cover the rest).
+_VOLATILE_CONFIG_KEYS = ("adapter_path", "resume_adapter_file", "data")
 
 # mlx_lm 0.32.x plain (non-TTY rich) log lines:
 #   "    50    val  2.900    0.40s"
@@ -126,8 +128,8 @@ def _prompt_files(project: ProjectConfig) -> dict[str, Path]:
     return prompts
 
 
-def _training_fingerprint(
-    train_path: Path, valid_path: Path, lora_cfg: dict[str, Any], prompts: dict[str, Path]
+def _fingerprint_view(
+    lora_cfg: dict[str, Any], prompts: dict[str, Path], train_path: Path, valid_path: Path
 ) -> dict[str, Any]:
     config_view = {k: v for k, v in lora_cfg.items() if k not in _VOLATILE_CONFIG_KEYS}
     return {
@@ -136,6 +138,25 @@ def _training_fingerprint(
         "lora_config": stable_id(config_view),
         "prompts": {name: sha256_file(p) for name, p in sorted(prompts.items())},
     }
+
+
+def _verify_snapshot_matches(source: Path, snapshot: Path) -> bool:
+    """Raise when a copied run input differs from the file being trained on."""
+    if source.is_file() != snapshot.is_file():
+        raise ValueError(f"Run input snapshot mismatch: {source} vs {snapshot}")
+    if not source.is_file():
+        return True
+    if sha256_file(source) != sha256_file(snapshot):
+        raise ValueError(
+            f"Run input snapshot does not match the trained file: {snapshot} != {source}"
+        )
+    return True
+
+
+def _training_fingerprint(
+    train_path: Path, valid_path: Path, lora_cfg: dict[str, Any], prompts: dict[str, Path]
+) -> dict[str, Any]:
+    return _fingerprint_view(lora_cfg, prompts, train_path, valid_path)
 
 
 def _latest_saved_checkpoint(adapter_dir: Path) -> Path | None:
@@ -321,11 +342,26 @@ def run_lora_train(
         _ensure_nonempty(train_path)
         _ensure_nonempty(valid_path)
 
+    # Unique run directory: timestamps have second resolution, so repeated runs
+    # of the same project/alias within one second get a numeric suffix.
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
+    run_dir = project.runs_dir / f"{stamp}-{project.name}-{model_alias}"
+    suffix = 2
+    while run_dir.exists():
+        run_dir = project.runs_dir / f"{stamp}-{project.name}-{model_alias}-{suffix}"
+        suffix += 1
+    run_id = run_dir.name
+
+    # Training reads the run-local immutable snapshot of the processed splits,
+    # never the live data dir (which `make filter` may rewrite mid-run). The
+    # "data" path is run-specific and therefore excluded from the resume
+    # fingerprint; its content is hashed directly.
+    snapshot_inputs_dir = run_dir / "inputs"
     lora_cfg: dict[str, Any] = {
         **preset,
         "model": base_model,
         "train": True,
-        "data": str(data_dir),
+        "data": str(snapshot_inputs_dir),
     }
     if seed is not None:
         lora_cfg["seed"] = seed
@@ -351,35 +387,27 @@ def run_lora_train(
         lora_cfg["resume_adapter_file"] = str(_resolve_resume_adapter(project, resume_from))
         resumed_from = resume_from
 
-    # Unique run directory: timestamps have second resolution, so repeated runs
-    # of the same project/alias within one second get a numeric suffix.
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    run_dir = project.runs_dir / f"{stamp}-{project.name}-{model_alias}"
-    suffix = 2
-    while run_dir.exists():
-        run_dir = project.runs_dir / f"{stamp}-{project.name}-{model_alias}-{suffix}"
-        suffix += 1
-    run_id = run_dir.name
     run_dir.mkdir(parents=True, exist_ok=True)
     adapter_dir = run_dir / "adapters"
-    adapter_dir.mkdir(parents=True, exist_ok=True)
-
+    adapter_dir.mkdir()
     cfg_path = run_dir / "lora_config.yaml"
     cfg_path.write_text(yaml.safe_dump(lora_cfg, sort_keys=False))
 
     # Snapshot the exact training inputs next to the manifest so checksums
     # stay valid and the run manifest stays relocatable (verify_manifest
     # resolves entries relative to the manifest directory).
-    inputs_dir = run_dir / "inputs"
-    inputs_dir.mkdir()
-    shutil.copy2(train_path, inputs_dir / "train.jsonl")
-    shutil.copy2(valid_path, inputs_dir / "valid.jsonl")
+    inputs_dir = snapshot_inputs_dir
+    inputs_dir.mkdir(parents=True)
     manifest_files = ["lora_config.yaml", "inputs/train.jsonl", "inputs/valid.jsonl"]
+    snapshot_sources = [(train_path, inputs_dir / "train.jsonl"), (valid_path, inputs_dir / "valid.jsonl")]
     for name, src in prompts.items():
         dst = inputs_dir / name
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
+        snapshot_sources.append((src, dst))
         manifest_files.append(f"inputs/{name}")
+    for src, dst in snapshot_sources:
+        shutil.copy2(src, dst)
+        _verify_snapshot_matches(src, dst)
 
     write_manifest(
         run_dir / "manifest.json",
@@ -491,6 +519,12 @@ def run_lora_train(
         final_adapter_present=final_adapter_present and not early_stopped,
     )
     best_rel = f"adapters/{best['checkpoint']}" if best else None
+    # Stage the best checkpoint under the canonical adapters.safetensors name so
+    # downstream fusion always reads the best weights from that fixed path,
+    # while telemetry/outputs keep provenance and the latest periodic
+    # checkpoint stays on disk for resume.
+    if best and best["checkpoint"] != FINAL_ADAPTER_FILENAME:
+        shutil.copy2(run_dir / best_rel, final_adapter)
 
     throughput_rates = [r["tokens_per_second"] for r in telemetry.train_reports]
     telemetry_doc = {

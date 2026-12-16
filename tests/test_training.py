@@ -237,6 +237,74 @@ def test_dry_run_records_dry_run_status_and_reproducibility_manifest(
     ).read_text()
 
 
+def test_config_data_path_is_the_immutable_snapshot_inputs(monkeypatch, tmp_path: Path):
+    """mlx_lm must train from the run-local snapshot, never the live data dir."""
+    project = _make_project(monkeypatch, tmp_path)
+    _fake_popen(monkeypatch, _LOG_LINES)
+    run_dir = runner_mod.run_lora_train(project, "m1")
+
+    cfg = yaml.safe_load((run_dir / "lora_config.yaml").read_text())
+    data_dir = Path(cfg["data"])
+    assert data_dir == run_dir / "inputs"
+    assert (data_dir / "train.jsonl").is_file()
+    assert (data_dir / "valid.jsonl").is_file()
+
+
+def test_fingerprint_is_stable_across_run_directories(monkeypatch, tmp_path: Path):
+    """The fingerprint must not embed run-dir-specific paths, or every resume
+    would be refused because the resolved config legitimately differs per run."""
+    project = _make_project(monkeypatch, tmp_path)
+    _fake_popen(monkeypatch, _LOG_LINES)
+    a = runner_mod.run_lora_train(project, "m1")
+    _fake_popen(monkeypatch, _LOG_LINES)
+    b = runner_mod.run_lora_train(project, "m1")
+
+    fp_a = json.loads((a / "manifest.json").read_text())["metadata"]["fingerprint"]
+    fp_b = json.loads((b / "manifest.json").read_text())["metadata"]["fingerprint"]
+    assert fp_a == fp_b
+
+
+def test_fingerprint_view_ignores_run_specific_data_path_but_not_training_config(tmp_path: Path):
+    train_path = tmp_path / "train.jsonl"
+    valid_path = tmp_path / "valid.jsonl"
+    train_path.write_text(json.dumps({"id": "t1"}) + "\n")
+    valid_path.write_text(json.dumps({"id": "v1"}) + "\n")
+    base = {"model": "m", "iters": 10}
+
+    def _view(**overrides) -> dict:
+        cfg = {**base, "data": "/runA/inputs", **overrides}
+        return runner_mod._fingerprint_view(cfg, {}, train_path, valid_path)
+
+    # The data directory path is run-specific and must not enter the fingerprint.
+    assert _view(data="/runB/inputs") == _view()
+    # Real training settings must.
+    assert _view(iters=99) != _view()
+    assert _view(model="other") != _view()
+    # The data contents themselves must.
+    fp_before = _view()
+    train_path.write_text(json.dumps({"id": "changed"}) + "\n")
+    assert _view() != fp_before
+
+    # resume_adapter_file stays volatile; the training config itself does not.
+    assert _view(resume_adapter_file="/x/y") == _view()
+
+
+def test_snapshot_input_mismatch_is_detected(tmp_path: Path):
+    """Copied inputs must be verified against the files actually trained on."""
+    src = tmp_path / "train.jsonl"
+    dst = tmp_path / "train.copy.jsonl"
+
+    assert runner_mod._verify_snapshot_matches(src, dst) is True
+
+    src.write_text(json.dumps({"id": "t1"}) + "\n")
+    dst.write_text(src.read_text())
+    assert runner_mod._verify_snapshot_matches(src, dst) is True
+
+    dst.write_text(json.dumps({"id": "tampered"}) + "\n")
+    with pytest.raises(ValueError, match="snapshot"):
+        runner_mod._verify_snapshot_matches(src, dst)
+
+
 def test_real_run_success_records_telemetry_and_best_checkpoint(monkeypatch, tmp_path: Path):
     project = _make_project(monkeypatch, tmp_path)
     made = _fake_popen(monkeypatch, _LOG_LINES)
@@ -326,6 +394,8 @@ def test_early_stopping_terminates_after_patience_evals(monkeypatch, tmp_path: P
     assert telemetry["early_stopped"] is True
     assert telemetry["best_checkpoint"]["iteration"] == 50
     assert meta["best_checkpoint"]["path"] == "adapters/0000050_adapters.safetensors"
+    # Best validation checkpoint is staged as adapters.safetensors for fusion.
+    assert (run_dir / "adapters" / "adapters.safetensors").read_bytes() == b"cp50"
 
 
 def test_early_stopping_is_safe_without_saved_checkpoints(monkeypatch, tmp_path: Path):
@@ -379,6 +449,10 @@ def test_resume_uses_latest_saved_checkpoint_and_records_lineage(monkeypatch, tm
     manifest = json.loads((second / "manifest.json").read_text())
     assert manifest["metadata"]["resumed_from"] == first_id
     assert made["run_dir"] == second
+    # Staging the best checkpoint must not clobber the latest periodic
+    # checkpoint, so resume keeps finding the same file.
+    assert (first / "adapters" / "0000075_adapters.safetensors").read_bytes() == b"cp75"
+    assert (first / "adapters" / "adapters.safetensors").read_bytes() == b"cp75"
 
 
 def test_run_ids_stay_unique_within_the_same_second(monkeypatch, tmp_path: Path):
