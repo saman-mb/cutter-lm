@@ -64,6 +64,30 @@ def test_4000_scenarios_have_unique_normalized_text_and_content_based_ids(projec
         assert abs(counts[category] - expected) <= weight
 
 
+def test_colliding_normalization_raises_instead_of_retrying_forever(monkeypatch, project):
+    # Regression: normalization that always collides must terminate. The
+    # first row succeeds, then the bounded search spends at most one attempt
+    # per occurrence (category capacity) plus id hashing before raising a
+    # ValueError; an unbounded retry loop blows past the call limit instead.
+    category = "revise_item"
+    capacity = estimate_capacity(categories=[category])
+    call_limit = capacity + 10
+    state = {"calls": 0}
+
+    def always_collide(text: str) -> str:
+        state["calls"] += 1
+        if state["calls"] > call_limit:
+            raise AssertionError(
+                f"normalize_text called {state['calls']} times; retry loop is unbounded"
+            )
+        return "constant normalization"
+
+    monkeypatch.setattr(scenarios_mod, "normalize_text", always_collide)
+    with pytest.raises(ValueError, match=category):
+        sample_scenarios(count=10, seed=42, project=project, categories=[category])
+    assert state["calls"] <= capacity + 2
+
+
 def test_family_id_groups_semantic_paraphrases(project):
     rows = sample_scenarios(count=600, seed=11, project=project)
     family_category = {f.family_id: f.category for f in scenarios_mod.FAMILIES}

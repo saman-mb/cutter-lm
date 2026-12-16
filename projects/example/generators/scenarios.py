@@ -888,8 +888,14 @@ def sample_scenarios(
     rows: list[dict[str, Any]] = []
     for index in range(count):
         category = deck[index % len(deck)]
-        while True:
+        # Bounded search: one attempt per distinct in-category occurrence, so a
+        # colliding normalizer terminates instead of retrying forever. The
+        # counter advances exactly once per attempt, collisions included.
+        attempts = 0
+        while attempts < category_capacity[category]:
             occurrence_value = occurrence[category]
+            occurrence[category] += 1
+            attempts += 1
             row_rng = random.Random(f"{seed}:{category}:{occurrence_value}")
             spread = (occurrence_value * SPREAD_PRIME) % category_capacity[category]
             family, inner = _select_family_occ(FAMILIES_BY_CATEGORY[category], spread)
@@ -900,9 +906,13 @@ def sample_scenarios(
             normalized = normalize_text(user_text)
             if normalized not in seen:
                 break
-            occurrence[category] += 1
+        else:
+            raise ValueError(
+                f"Exhausted unique normalized supply for category '{category}' "
+                f"({category_capacity[category]} occurrences) after {attempts} attempts; "
+                "extend the slot pools or lower count"
+            )
         seen.add(normalized)
-        occurrence[category] = occurrence_value
 
         context = row_rng.choice(family.contexts) if family.contexts else None
         if lang == "es":
