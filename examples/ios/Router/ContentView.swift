@@ -58,7 +58,7 @@ struct ContentView: View {
                 .font(.headline)
                 .foregroundStyle(NauticalTheme.foam)
             LabeledContent("Gateway URL") {
-                TextField("http://127.0.0.1:1235/v1", text: $model.gatewayBaseURL)
+                TextField("http://127.0.0.1:4000/v1", text: $model.gatewayBaseURL)
                     .textInputAutocapitalization(.never)
                     .keyboardType(.URL)
                     .autocorrectionDisabled()

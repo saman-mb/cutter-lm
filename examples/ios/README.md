@@ -39,12 +39,12 @@ The system prompt is a Swift mirror of
 2. Select the **Router** scheme (shared) and an iOS Simulator destination,
    e.g. *iPhone 17*.
 3. Run. The app starts in normal gateway mode with default settings:
-   - Gateway URL: `http://127.0.0.1:1235/v1`
+   - Gateway URL: `http://127.0.0.1:4000/v1`
    - Model alias: `qwen3-0.6b-gguf`
 4. Without a gateway, flip **Offline fixture mode** on to explore the UI with
    deterministic sample decisions.
 5. To talk to a real gateway from the simulator, point the Gateway URL at
-   your server. `http://127.0.0.1:1235/v1` from inside the simulator reaches
+   your server. `http://127.0.0.1:4000/v1` from inside the simulator reaches
    a server running on the same Mac (the simulator shares the host loopback
    interface).
 

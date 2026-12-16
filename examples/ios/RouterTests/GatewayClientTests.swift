@@ -5,12 +5,12 @@ import XCTest
 /// performing any network I/O.
 final class GatewayClientTests: XCTestCase {
     private func makeClient() -> GatewayClient {
-        GatewayClient(baseURL: URL(string: "http://127.0.0.1:1235/v1")!, modelAlias: "qwen3-0.6b-gguf")
+        GatewayClient(baseURL: URL(string: "http://127.0.0.1:4000/v1")!, modelAlias: "qwen3-0.6b-gguf")
     }
 
     func testRequestTargetsChatCompletionsEndpoint() throws {
         let request = try makeClient().makeRequest(userText: "add buy salt")
-        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:1235/v1/chat/completions")
+        XCTAssertEqual(request.url?.absoluteString, "http://127.0.0.1:4000/v1/chat/completions")
         XCTAssertEqual(request.httpMethod, "POST")
         XCTAssertEqual(request.value(forHTTPHeaderField: "Content-Type"), "application/json")
     }

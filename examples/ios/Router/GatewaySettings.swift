@@ -7,7 +7,7 @@ enum GatewaySettings {
     private static let baseURLKey = "gateway.baseURL"
     private static let modelAliasKey = "gateway.modelAlias"
 
-    static let defaultBaseURL = "http://127.0.0.1:1235/v1"
+    static let defaultBaseURL = "http://127.0.0.1:4000/v1"
     static let defaultModelAlias = "qwen3-0.6b-gguf"
 
     static var baseURL: String {
