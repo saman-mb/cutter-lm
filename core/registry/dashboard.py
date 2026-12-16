@@ -1,13 +1,34 @@
-"""Generate a D3.js interactive dark-glass dashboard for a project's runs."""
+"""Build payloads and render the shared offline dashboard for cutter-lm projects.
+
+The dashboard UI lives in a single shared template (``dashboard.html`` next to
+this module) rendered by both the static generator (``generate_dashboard``) and
+the live HTTP server (``core.registry.server``). The template is offline
+vanilla JS: no CDN, no framework. Untrusted data reaches the page only through
+the embedded JSON payload, which is escaped so it can never break out of the
+script block.
+"""
 
 from __future__ import annotations
 
 import json
+import math
+import os
+import platform
 import re
+import resource
+import shutil
+import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from core.config import ProjectConfig
+
+TEMPLATE_PATH = Path(__file__).resolve().parent / "dashboard.html"
+
+# Dataset preview limits: keep the embedded payload small and local.
+TRAIN_PREVIEW_LIMIT = 40
+TRAIN_FIELD_LIMIT = 240
 
 _SUMMARY_RE = re.compile(
     r"Raw Model\s+\d+/\d+\s+\(([0-9.]+)%\)\s*·\s*End-to-End UX\s+\d+/\d+\s+\(([0-9.]+)%\)"
@@ -18,6 +39,7 @@ _VAL_RE = re.compile(r"^\s*(\d+)\s+val\s+([0-9.]+)", re.MULTILINE)
 
 
 def _parse_eval_suites(eval_log: Path) -> tuple[dict[str, dict[str, int]], list[dict[str, str]]]:
+    """Legacy eval.log parsing: '<case> <suite> PASS|FAIL <detail...>' lines."""
     suites: dict[str, dict[str, int]] = {}
     cases: list[dict[str, str]] = []
     if not eval_log.exists():
@@ -48,8 +70,106 @@ def _parse_train_log(train_log: Path) -> dict[str, list[dict[str, float]]]:
     return {"train": train_pts, "val": val_pts}
 
 
+def _percentile(sorted_values: list[float], pct: float) -> float:
+    """Nearest-rank percentile over an ascending list."""
+    if not sorted_values:
+        return 0.0
+    idx = min(len(sorted_values) - 1, max(0, math.ceil(pct / 100.0 * len(sorted_values)) - 1))
+    return float(sorted_values[idx])
+
+
+def _latency_stats(latencies_ms: list[float]) -> dict[str, float] | None:
+    if not latencies_ms:
+        return None
+    ordered = sorted(latencies_ms)
+    return {
+        "count": len(ordered),
+        "p50_ms": _percentile(ordered, 50),
+        "p95_ms": _percentile(ordered, 95),
+        "avg_ms": round(sum(ordered) / len(ordered), 3),
+    }
+
+
+def _parse_results_json(run_dir: Path) -> dict[str, Any] | None:
+    """Read run_dir/eval-reports/results.json {metrics, cases:[...]} into dashboard form.
+
+    Derived views (accuracy, per-category pass rates, confusion matrix, latency
+    percentiles) are computed from the recorded cases only — never invented.
+    """
+    path = run_dir / "eval-reports" / "results.json"
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="ignore"))
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    raw_metrics = data.get("metrics")
+    metrics = raw_metrics if isinstance(raw_metrics, dict) else {}
+    raw_cases = data.get("cases") if isinstance(data.get("cases"), list) else []
+
+    cases: list[dict[str, Any]] = []
+    for entry in raw_cases:
+        if not isinstance(entry, dict):
+            continue
+        latency = entry.get("latency_ms")
+        cases.append(
+            {
+                "id": str(entry.get("id", "")),
+                "category": str(entry.get("category", "general")),
+                "expected": entry.get("expected"),
+                "prediction": entry.get("prediction"),
+                "passed": bool(entry.get("passed")),
+                "error": entry.get("error") or "",
+                "latency_ms": latency if isinstance(latency, (int, float)) else None,
+            }
+        )
+
+    total = len(cases)
+    passed = sum(1 for c in cases if c["passed"])
+    accuracy = (passed / total) if total else None
+
+    categories: dict[str, dict[str, int]] = {}
+    for c in cases:
+        bucket = categories.setdefault(c["category"], {"pass": 0, "total": 0})
+        bucket["total"] += 1
+        if c["passed"]:
+            bucket["pass"] += 1
+
+    confusion: dict[str, Any] | None = None
+    if cases and all(isinstance(c["expected"], str) and isinstance(c["prediction"], str) for c in cases):
+        labels = sorted({c["expected"] for c in cases} | {c["prediction"] for c in cases})
+        index = {label: i for i, label in enumerate(labels)}
+        matrix = [[0] * len(labels) for _ in labels]
+        for c in cases:
+            matrix[index[c["expected"]]][index[c["prediction"]]] += 1
+        confusion = {"labels": labels, "matrix": matrix}
+
+    latencies = [c["latency_ms"] for c in cases if c["latency_ms"] is not None]
+    memory = metrics.get("peak_mem_mb") or metrics.get("memory_mb")
+
+    return {
+        "metrics": metrics,
+        "cases": cases,
+        "accuracy": accuracy,
+        "passed": passed,
+        "total": total,
+        "categories": categories,
+        "confusion": confusion,
+        "latency": _latency_stats(latencies),
+        "memory_mb": memory if isinstance(memory, (int, float)) else None,
+    }
+
+
 def collect_project_runs(project: ProjectConfig) -> list[dict[str, Any]]:
-    """Collect metadata, loss curves, and per-suite eval metrics for all runs."""
+    """Collect metadata, loss curves, and per-suite eval metrics for all runs.
+
+    Each run carries the legacy eval.log-derived keys (``summary``, ``suites``,
+    ``cases``, ``loss``) plus ``results`` from eval-reports/results.json (or
+    ``None`` when that report is absent) and ``memory_mb`` when recorded.
+    """
     if not project.runs_dir.exists():
         return []
     runs: list[dict[str, Any]] = []
@@ -57,12 +177,18 @@ def collect_project_runs(project: ProjectConfig) -> list[dict[str, Any]]:
         meta_path = run_dir / "run.json"
         if not run_dir.is_dir() or not meta_path.exists():
             continue
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
         manifest_path = run_dir / "fused-4bit" / "manifest.json"
         size_mb = None
         if manifest_path.exists():
-            man = json.loads(manifest_path.read_text(encoding="utf-8"))
-            size_mb = man.get("total_size_mb")
+            try:
+                man = json.loads(manifest_path.read_text(encoding="utf-8"))
+                size_mb = man.get("total_size_mb")
+            except (json.JSONDecodeError, OSError):
+                size_mb = None
 
         eval_log = run_dir / "eval.log"
         summary: dict[str, float] = {}
@@ -78,363 +204,204 @@ def collect_project_runs(project: ProjectConfig) -> list[dict[str, Any]]:
                 }
         suites, cases = _parse_eval_suites(eval_log)
         loss = _parse_train_log(run_dir / "train.log")
+        results = _parse_results_json(run_dir)
+        memory_mb = None
+        if isinstance(meta.get("peak_memory_mb"), (int, float)):
+            memory_mb = meta["peak_memory_mb"]
+        elif results and results.get("memory_mb") is not None:
+            memory_mb = results["memory_mb"]
         runs.append(
             {
                 "run_id": meta.get("run_id", run_dir.name),
                 "model_alias": meta.get("model_alias", "unknown"),
                 "created_at": meta.get("created_at", ""),
                 "size_mb": size_mb,
+                "memory_mb": memory_mb,
                 "summary": summary,
                 "suites": suites,
                 "cases": cases,
                 "loss": loss,
+                "results": results,
             }
         )
     return runs
 
 
+def _truncate_text(value: Any, limit: int = TRAIN_FIELD_LIMIT) -> str:
+    if not isinstance(value, str):
+        value = json.dumps(value, ensure_ascii=False)
+        if not isinstance(value, str):  # pragma: no cover - json.dumps always returns str
+            value = str(value)
+    value = value.strip()
+    if len(value) <= limit:
+        return value
+    return value[: limit - 1] + "…"
+
+
+def _preview_record(line_no: int, rec: dict[str, Any]) -> dict[str, Any]:
+    prompt = ""
+    output = ""
+    messages = rec.get("messages")
+    if isinstance(messages, list):
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            if msg.get("role") == "user" and not prompt:
+                prompt = _truncate_text(msg.get("content", ""))
+            elif msg.get("role") == "assistant":
+                output = _truncate_text(msg.get("content", ""))
+    return {
+        "line": line_no,
+        "category": str(rec.get("category", "general")),
+        "fields": sorted(str(k) for k in rec),
+        "prompt": prompt,
+        "output": output,
+    }
+
+
+def collect_dataset(project: ProjectConfig) -> dict[str, Any]:
+    """Read data_dir/quality.json plus a limited local train.jsonl preview.
+
+    Missing files produce an explicit unavailable state; the preview never
+    fabricates records.
+    """
+    data_dir = project.data_dir
+    quality_path = data_dir / "quality.json"
+    quality: Any = None
+    quality_error: str | None = None
+    if quality_path.is_file():
+        try:
+            quality = json.loads(quality_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as exc:
+            quality_error = f"quality.json unreadable: {exc}"
+
+    train_path: Path | None = None
+    for candidate in (data_dir / "processed" / "train.jsonl", data_dir / "train.jsonl"):
+        if candidate.is_file():
+            train_path = candidate
+            break
+
+    train_preview: dict[str, Any] | None = None
+    if train_path is not None:
+        records: list[dict[str, Any]] = []
+        total_lines = 0
+        truncated = False
+        for line_no, line in enumerate(
+            train_path.read_text(encoding="utf-8", errors="ignore").splitlines(), start=1
+        ):
+            if not line.strip():
+                continue
+            total_lines += 1
+            if len(records) >= TRAIN_PREVIEW_LIMIT:
+                truncated = True
+                continue
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                records.append({"line": line_no, "category": "general", "fields": [],
+                                "prompt": _truncate_text(line), "output": ""})
+                continue
+            if isinstance(rec, dict):
+                records.append(_preview_record(line_no, rec))
+        train_preview = {"records": records, "total_lines": total_lines, "truncated": truncated}
+
+    return {
+        "available": quality is not None or train_preview is not None,
+        "quality": quality,
+        "quality_error": quality_error,
+        "quality_path": str(quality_path) if quality_path.is_file() else None,
+        "train_path": str(train_path) if train_path is not None else None,
+        "train_preview": train_preview,
+    }
+
+
+def collect_host_stats() -> dict[str, Any]:
+    """Infrastructure snapshot from the Python standard library only."""
+    stats: dict[str, Any] = {
+        "platform": platform.platform(),
+        "machine": platform.machine(),
+        "python": sys.version.split()[0],
+        "cpu_count": os.cpu_count(),
+        "load_avg": None,
+        "disk": None,
+        "process_peak_rss_mb": None,
+    }
+    try:
+        stats["load_avg"] = [round(v, 3) for v in os.getloadavg()]
+    except (OSError, AttributeError):
+        pass
+    try:
+        usage = shutil.disk_usage(str(Path.cwd()))
+        stats["disk"] = {"total": usage.total, "free": usage.free, "used": usage.used}
+    except OSError:
+        pass
+    try:
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # macOS reports bytes, Linux reports kilobytes.
+        divisor = 1024 * 1024 if sys.platform == "darwin" else 1024
+        stats["process_peak_rss_mb"] = round(peak / divisor, 1)
+    except Exception:  # noqa: BLE001, S110 - host stats must never break the dashboard
+        pass
+    return stats
+
+
+def build_payload(
+    project: ProjectConfig,
+    *,
+    projects: list[str],
+    mode: str,
+    host_stats: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Assemble the full dashboard payload for either live or static mode."""
+    generated_at = datetime.now(UTC).isoformat(timespec="seconds")
+    return {
+        "mode": mode,
+        "project": project.name,
+        "projects": projects,
+        "generated_at": generated_at,
+        "runs": collect_project_runs(project),
+        "dataset": collect_dataset(project),
+        "host": host_stats,
+        "provenance": {
+            "generated_at": generated_at,
+            "mode": mode,
+            "project": project.name,
+            "runs_dir": str(project.runs_dir),
+            "data_dir": str(project.data_dir),
+            "generator": "cutter-lm core.registry.dashboard",
+        },
+    }
+
+
+def load_dashboard_template() -> str:
+    return TEMPLATE_PATH.read_text(encoding="utf-8")
+
+
+def encode_payload(payload: dict[str, Any]) -> str:
+    """Serialize payload for safe embedding inside a <script> block.
+
+    ``<``, ``>``, and ``&`` are escaped so no untrusted string can close the
+    script tag or start a new one.
+    """
+    return (
+        json.dumps(payload, ensure_ascii=True)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
+
+
+def render_dashboard_html(payload: dict[str, Any]) -> str:
+    return load_dashboard_template().replace("__PAYLOAD_JSON__", encode_payload(payload))
+
+
 def generate_dashboard(project: ProjectConfig) -> Path:
-    """Write a D3.js v7 interactive dashboard under `artifacts/<project>/dashboard.html`."""
-    runs = collect_project_runs(project)
+    """Write the static dashboard under `artifacts/<project>/dashboard.html`."""
+    payload = build_payload(
+        project, projects=[project.name], mode="static", host_stats=collect_host_stats()
+    )
+    html = render_dashboard_html(payload)
     out_path = project.artifacts_dir / "dashboard.html"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps({"project": project.name, "runs": runs})
-
-    html = f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>cutter-lm · {project.name} D3 Cockpit</title>
-<script src="https://d3js.org/d3.v7.min.js"></script>
-<style>
-  :root {{
-    --bg: #070b14; --card: rgba(17, 24, 39, 0.78); --border: rgba(148, 163, 184, 0.14);
-    --text: #f1f5f9; --muted: #94a3b8; --teal: #2dd4bf; --blue: #60a5fa;
-    --amber: #fbbf24; --rose: #fb7185; --violet: #a78bfa; --green: #34d399;
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{
-    margin: 0; color: var(--text); padding: 28px;
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-    background:
-      radial-gradient(900px 500px at 12% -10%, rgba(45, 212, 191, 0.12), transparent 60%),
-      radial-gradient(800px 450px at 90% 0%, rgba(96, 165, 250, 0.14), transparent 60%),
-      var(--bg);
-  }}
-  .wrap {{ max-width: 1280px; margin: 0 auto; }}
-  .header {{ display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 12px; margin-bottom: 24px; }}
-  h1 {{ font-size: 26px; font-weight: 700; margin: 0; letter-spacing: -0.03em; }}
-  .badge {{ font-size: 11px; padding: 4px 10px; border-radius: 999px; border: 1px solid rgba(45, 212, 191, 0.35); color: var(--teal); background: rgba(45, 212, 191, 0.08); }}
-  .sub {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
-  .kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 20px; }}
-  .card {{
-    background: var(--card); backdrop-filter: blur(14px);
-    border: 1px solid var(--border); border-radius: 16px; padding: 18px 20px;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.28);
-  }}
-  .kpi-label {{ font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }}
-  .kpi-val {{ font-size: 32px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums;
-    background: linear-gradient(90deg, #f8fafc, #94a3b8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }}
-  .kpi-note {{ font-size: 12px; color: var(--muted); margin-top: 2px; }}
-  .two-col {{ display: grid; grid-template-columns: 1.55fr 1fr; gap: 18px; margin-bottom: 18px; }}
-  @media (max-width: 960px) {{ .two-col {{ grid-template-columns: 1fr; }} }}
-  h2 {{ font-size: 15px; margin: 0 0 12px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; }}
-  .legend {{ display: flex; flex-wrap: wrap; gap: 14px; margin-bottom: 10px; font-size: 12px; color: var(--muted); }}
-  .dot {{ width: 9px; height: 9px; border-radius: 3px; display: inline-block; margin-right: 6px; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-  th, td {{ text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); }}
-  th {{ color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }}
-  tr.clickable {{ cursor: pointer; transition: background 0.15s ease; }}
-  tr.clickable:hover, tr.selected {{ background: rgba(96, 165, 250, 0.1); }}
-  .pill {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }}
-  .pass {{ background: rgba(52, 211, 153, 0.14); color: var(--green); }}
-  .fail {{ background: rgba(251, 113, 133, 0.14); color: var(--rose); }}
-  .controls {{ display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }}
-  button, input {{
-    background: rgba(15, 23, 42, 0.85); color: var(--text); border: 1px solid var(--border);
-    border-radius: 9px; padding: 6px 12px; font-size: 12px; outline: none;
-  }}
-  button {{ cursor: pointer; }}
-  button.active {{ border-color: var(--teal); color: var(--teal); background: rgba(45, 212, 191, 0.08); }}
-  .tooltip {{
-    position: fixed; pointer-events: none; opacity: 0; z-index: 50;
-    background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(148, 163, 184, 0.25);
-    backdrop-filter: blur(10px); border-radius: 10px; padding: 9px 12px;
-    font-size: 12px; color: var(--text); box-shadow: 0 12px 32px rgba(0,0,0,0.45);
-    transition: opacity 0.12s ease;
-  }}
-  .axis text {{ fill: #94a3b8; font-size: 11px; }}
-  .axis path, .axis line {{ stroke: rgba(148, 163, 184, 0.18); }}
-  .grid line {{ stroke: rgba(148, 163, 184, 0.09); stroke-dasharray: 3,3; }}
-</style>
-</head>
-<body>
-<div class="tooltip" id="tip"></div>
-<div class="wrap">
-  <div class="header">
-    <div>
-      <h1>cutter-lm · {project.name}</h1>
-      <div class="sub">D3.js Apple Silicon distillation, LoRA convergence &amp; 10-suite eval cockpit</div>
-    </div>
-    <div class="badge" id="run-badge">0 runs</div>
-  </div>
-
-  <div class="kpis" id="kpis"></div>
-
-  <div class="two-col">
-    <div class="card">
-      <h2>Suite-by-Suite Pass Rate (%) <span style="color:var(--muted);font-size:11px">Dashed line = 95% target</span></h2>
-      <div class="legend" id="suite-legend"></div>
-      <div id="suites-chart"></div>
-    </div>
-    <div class="card">
-      <h2>Latency vs. End-to-End UX <span style="color:var(--muted);font-size:11px">Bubble = 4-bit MB</span></h2>
-      <div id="scatter-chart"></div>
-    </div>
-  </div>
-
-  <div class="card" id="loss-card" style="margin-bottom:18px; display:none">
-    <h2>Training &amp; Validation Loss Convergence <span style="color:var(--muted);font-size:11px">Hover for step loss &amp; tok/s</span></h2>
-    <div class="legend" id="loss-legend"></div>
-    <div id="loss-chart"></div>
-  </div>
-
-  <div class="card" style="margin-bottom:18px">
-    <h2>Runs Leaderboard <span style="color:var(--muted);font-size:11px">Click any row to inspect cases</span></h2>
-    <table>
-      <thead><tr><th>Run ID</th><th>Model</th><th>4-bit MB</th><th>Raw Model</th><th>End-to-End UX</th><th>Schema 1st</th><th>p50</th><th>p95</th></tr></thead>
-      <tbody id="runs-body"></tbody>
-    </table>
-  </div>
-
-  <div class="card">
-    <h2 id="cases-title">Case Inspector</h2>
-    <div class="controls">
-      <button class="active" onclick="setFilter('FAIL', this)">Failing Only</button>
-      <button onclick="setFilter('PASS', this)">Passing Only</button>
-      <button onclick="setFilter('ALL', this)">All Cases</button>
-      <input id="case-search" placeholder="Filter by case or suite..." oninput="renderCases()" />
-    </div>
-    <table>
-      <thead><tr><th>Case</th><th>Suite</th><th>Result</th><th>Detail</th></tr></thead>
-      <tbody id="cases-body"></tbody>
-    </table>
-  </div>
-</div>
-
-<script>
-const DATA = {payload};
-const COLORS = ['#60a5fa', '#fbbf24', '#34d399', '#2dd4bf', '#a78bfa', '#fb7185'];
-const runs = DATA.runs;
-let selectedIdx = Math.max(0, runs.length - 1);
-let caseFilter = 'FAIL';
-const tip = d3.select('#tip');
-
-function showTip(html, event) {{
-  tip.html(html).style('opacity', 1)
-    .style('left', (event.clientX + 14) + 'px')
-    .style('top', (event.clientY - 14) + 'px');
-}}
-function hideTip() {{ tip.style('opacity', 0); }}
-
-document.getElementById('run-badge').textContent = `${{runs.length}} run${{runs.length === 1 ? '' : 's'}}`;
-
-function renderKPIs() {{
-  const evalRuns = runs.filter(r => r.summary && r.summary.ux_pct !== undefined);
-  const bestUx = evalRuns.reduce((a, b) => (b.summary.ux_pct > (a?.summary.ux_pct ?? -1) ? b : a), null);
-  const fastest = evalRuns.reduce((a, b) => (b.summary.p50_ms < (a?.summary.p50_ms ?? 1e9) ? b : a), null);
-  const cards = [
-    ['Runs Tracked', runs.length, `${{evalRuns.length}} evaluated`],
-    ['Best End-to-End UX', bestUx ? bestUx.summary.ux_pct.toFixed(1) + '%' : '—', bestUx ? bestUx.run_id : ''],
-    ['Best Raw Model', bestUx ? bestUx.summary.raw_pct.toFixed(1) + '%' : '—', bestUx ? bestUx.model_alias : ''],
-    ['Fastest p50 Latency', fastest ? fastest.summary.p50_ms.toFixed(1) + ' ms' : '—', fastest ? `${{fastest.size_mb ?? '?'}} MB` : ''],
-  ];
-  document.getElementById('kpis').innerHTML = cards.map(([l, v, n]) =>
-    `<div class="card"><div class="kpi-label">${{l}}</div><div class="kpi-val">${{v}}</div><div class="kpi-note">${{n}}</div></div>`
-  ).join('');
-}}
-
-function renderSuitesD3() {{
-  const evalRuns = runs.filter(r => Object.keys(r.suites || {{}}).length > 0);
-  const container = d3.select('#suites-chart').html('');
-  if (!evalRuns.length) return;
-
-  const suites = [...new Set(evalRuns.flatMap(r => Object.keys(r.suites)))];
-  document.getElementById('suite-legend').innerHTML = evalRuns.map((r, i) =>
-    `<span><span class="dot" style="background:${{COLORS[i % COLORS.length]}}"></span>${{r.run_id}}</span>`
-  ).join('');
-
-  const margin = {{top: 10, right: 20, bottom: 72, left: 42}};
-  const width = 680 - margin.left - margin.right;
-  const height = 310 - margin.top - margin.bottom;
-
-  const svg = container.append('svg')
-    .attr('viewBox', `0 0 ${{width + margin.left + margin.right}} ${{height + margin.top + margin.bottom}}`)
-    .append('g').attr('transform', `translate(${{margin.left}},${{margin.top}})`);
-
-  const x0 = d3.scaleBand().domain(suites).range([0, width]).paddingInner(0.22);
-  const x1 = d3.scaleBand().domain(evalRuns.map(r => r.run_id)).range([0, x0.bandwidth()]).padding(0.1);
-  const y = d3.scaleLinear().domain([0, 100]).range([height, 0]);
-
-  svg.append('g').attr('class', 'grid').call(d3.axisLeft(y).ticks(5).tickSize(-width).tickFormat(''));
-  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${{height}})`)
-    .call(d3.axisBottom(x0)).selectAll('text').attr('transform', 'rotate(-28)').style('text-anchor', 'end');
-  svg.append('g').attr('class', 'axis').call(d3.axisLeft(y).ticks(5).tickFormat(d => d + '%'));
-
-  svg.append('line').attr('x1', 0).attr('x2', width).attr('y1', y(95)).attr('y2', y(95))
-    .attr('stroke', '#2dd4bf').attr('stroke-width', 1.4).attr('stroke-dasharray', '5,4');
-
-  const groups = svg.selectAll('g.suite').data(suites).join('g')
-    .attr('transform', d => `translate(${{x0(d)}},0)`);
-
-  groups.selectAll('rect')
-    .data(s => evalRuns.map((r, idx) => {{
-      const st = r.suites[s] || {{pass: 0, total: 0}};
-      const pct = st.total ? (100 * st.pass / st.total) : 0;
-      return {{suite: s, run: r.run_id, idx, pass: st.pass, total: st.total, pct}};
-    }}))
-    .join('rect')
-    .attr('x', d => x1(d.run))
-    .attr('width', x1.bandwidth())
-    .attr('y', height)
-    .attr('height', 0)
-    .attr('rx', 4)
-    .attr('fill', d => COLORS[d.idx % COLORS.length])
-    .on('mousemove', (e, d) => showTip(`<b>${{d.suite}}</b><br>${{d.run}}<br>${{d.pass}}/${{d.total}} (${{d.pct.toFixed(1)}}%)`, e))
-    .on('mouseleave', hideTip)
-    .transition().duration(650).ease(d3.easeCubicOut)
-    .attr('y', d => y(d.pct))
-    .attr('height', d => height - y(d.pct));
-}}
-
-function renderScatterD3() {{
-  const evalRuns = runs.filter(r => r.summary && r.summary.ux_pct !== undefined);
-  const container = d3.select('#scatter-chart').html('');
-  if (!evalRuns.length) return;
-
-  const margin = {{top: 16, right: 20, bottom: 42, left: 46}};
-  const width = 420 - margin.left - margin.right;
-  const height = 310 - margin.top - margin.bottom;
-
-  const svg = container.append('svg')
-    .attr('viewBox', `0 0 ${{width + margin.left + margin.right}} ${{height + margin.top + margin.bottom}}`)
-    .append('g').attr('transform', `translate(${{margin.left}},${{margin.top}})`);
-
-  const maxP50 = Math.max(250, d3.max(evalRuns, d => d.summary.p50_ms) * 1.2);
-  const x = d3.scaleLinear().domain([0, maxP50]).range([0, width]);
-  const y = d3.scaleLinear().domain([50, 100]).range([height, 0]);
-  const r = d3.scaleSqrt().domain([200, 1200]).range([8, 22]);
-
-  svg.append('rect').attr('x', 0).attr('y', y(100)).attr('width', width).attr('height', y(95) - y(100))
-    .attr('fill', 'rgba(45, 212, 191, 0.08)');
-  svg.append('g').attr('class', 'grid').call(d3.axisLeft(y).ticks(5).tickSize(-width).tickFormat(''));
-  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${{height}})`).call(d3.axisBottom(x).ticks(5).tickFormat(d => d + 'ms'));
-  svg.append('g').attr('class', 'axis').call(d3.axisLeft(y).ticks(5).tickFormat(d => d + '%'));
-
-  svg.selectAll('circle').data(evalRuns).join('circle')
-    .attr('cx', d => x(d.summary.p50_ms))
-    .attr('cy', d => y(d.summary.ux_pct))
-    .attr('r', 0)
-    .attr('fill', (d, i) => COLORS[i % COLORS.length])
-    .attr('fill-opacity', 0.78)
-    .attr('stroke', '#fff').attr('stroke-width', 1.2)
-    .on('mousemove', (e, d) => showTip(`<b>${{d.run_id}}</b><br>UX: ${{d.summary.ux_pct}}% · Raw: ${{d.summary.raw_pct}}%<br>p50: ${{d.summary.p50_ms}}ms · Size: ${{d.size_mb ?? '?'}} MB`, e))
-    .on('mouseleave', hideTip)
-    .transition().duration(650)
-    .attr('r', d => r(d.size_mb || 400));
-
-  svg.selectAll('text.lbl').data(evalRuns).join('text')
-    .attr('x', d => x(d.summary.p50_ms)).attr('y', d => y(d.summary.ux_pct) - 14)
-    .attr('text-anchor', 'middle').attr('fill', '#cbd5e1').attr('font-size', 10)
-    .text(d => d.model_alias);
-}}
-
-function renderLossD3() {{
-  const lossRuns = runs.filter(r => r.loss && ((r.loss.train && r.loss.train.length) || (r.loss.val && r.loss.val.length)));
-  if (!lossRuns.length) return;
-  document.getElementById('loss-card').style.display = 'block';
-  document.getElementById('loss-legend').innerHTML = lossRuns.map((r, i) =>
-    `<span><span class="dot" style="background:${{COLORS[i % COLORS.length]}}"></span>${{r.run_id}} (solid=val, faint=train)</span>`
-  ).join('');
-
-  const container = d3.select('#loss-chart').html('');
-  const margin = {{top: 14, right: 24, bottom: 32, left: 46}};
-  const width = 1140 - margin.left - margin.right;
-  const height = 240 - margin.top - margin.bottom;
-
-  const svg = container.append('svg')
-    .attr('viewBox', `0 0 ${{width + margin.left + margin.right}} ${{height + margin.top + margin.bottom}}`)
-    .append('g').attr('transform', `translate(${{margin.left}},${{margin.top}})`);
-
-  const allPts = lossRuns.flatMap(r => [...(r.loss.train || []), ...(r.loss.val || [])]);
-  const x = d3.scaleLinear().domain([0, d3.max(allPts, d => d.step) || 900]).range([0, width]);
-  const y = d3.scaleLinear().domain([0, Math.min(3.5, d3.max(allPts, d => d.loss) || 1)]).range([height, 0]);
-
-  svg.append('g').attr('class', 'grid').call(d3.axisLeft(y).ticks(5).tickSize(-width).tickFormat(''));
-  svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${{height}})`).call(d3.axisBottom(x));
-  svg.append('g').attr('class', 'axis').call(d3.axisLeft(y));
-
-  const line = d3.line().x(d => x(d.step)).y(d => y(Math.min(3.5, d.loss))).curve(d3.curveMonotoneX);
-
-  lossRuns.forEach((r, i) => {{
-    const col = COLORS[i % COLORS.length];
-    if (r.loss.train && r.loss.train.length) {{
-      svg.append('path').datum(r.loss.train).attr('fill', 'none').attr('stroke', col)
-        .attr('stroke-opacity', 0.35).attr('stroke-width', 1.6).attr('d', line);
-    }}
-    if (r.loss.val && r.loss.val.length) {{
-      svg.append('path').datum(r.loss.val).attr('fill', 'none').attr('stroke', col)
-        .attr('stroke-width', 2.8).attr('d', line);
-      svg.selectAll(`.dot-${{i}}`).data(r.loss.val).join('circle')
-        .attr('cx', d => x(d.step)).attr('cy', d => y(Math.min(3.5, d.loss)))
-        .attr('r', 4).attr('fill', col).attr('stroke', '#070b14').attr('stroke-width', 1.5)
-        .on('mousemove', (e, d) => showTip(`<b>${{r.run_id}}</b><br>Step ${{d.step}} · val_loss=${{d.loss}}`, e))
-        .on('mouseleave', hideTip);
-    }}
-  }});
-}}
-
-function renderRuns() {{
-  document.getElementById('runs-body').innerHTML = runs.map((r, i) => {{
-    const s = r.summary || {{}};
-    return `<tr class="clickable ${{i === selectedIdx ? 'selected' : ''}}" onclick="selectRun(${{i}})">
-      <td>${{r.run_id}}</td><td>${{r.model_alias}}</td><td>${{r.size_mb ? r.size_mb.toFixed(1) : '—'}}</td>
-      <td>${{s.raw_pct !== undefined ? s.raw_pct.toFixed(1) + '%' : '—'}}</td>
-      <td><b>${{s.ux_pct !== undefined ? s.ux_pct.toFixed(1) + '%' : '—'}}</b></td>
-      <td>${{s.schema_pct !== undefined ? s.schema_pct.toFixed(1) + '%' : '—'}}</td>
-      <td>${{s.p50_ms !== undefined ? s.p50_ms.toFixed(1) + 'ms' : '—'}}</td>
-      <td>${{s.p95_ms !== undefined ? s.p95_ms.toFixed(1) + 'ms' : '—'}}</td>
-    </tr>`;
-  }}).join('');
-}}
-
-function selectRun(i) {{ selectedIdx = i; renderRuns(); renderCases(); }}
-function setFilter(f, btn) {{
-  caseFilter = f;
-  document.querySelectorAll('.controls button').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  renderCases();
-}}
-
-function renderCases() {{
-  const r = runs[selectedIdx];
-  if (!r) return;
-  const q = (document.getElementById('case-search').value || '').toLowerCase();
-  document.getElementById('cases-title').textContent = `Case Inspector · ${{r.run_id}}`;
-  const rows = (r.cases || []).filter(c =>
-    (caseFilter === 'ALL' || c.result === caseFilter) &&
-    (!q || c.case.toLowerCase().includes(q) || c.suite.toLowerCase().includes(q) || c.detail.toLowerCase().includes(q))
-  );
-  document.getElementById('cases-body').innerHTML = rows.map(c =>
-    `<tr><td>${{c.case}}</td><td>${{c.suite}}</td><td><span class="pill ${{c.result === 'PASS' ? 'pass' : 'fail'}}">${{c.result}}</span></td><td>${{c.detail}}</td></tr>`
-  ).join('') || '<tr><td colspan="4" style="color:#94a3b8">No matching cases.</td></tr>';
-}}
-
-renderKPIs(); renderSuitesD3(); renderScatterD3(); renderLossD3(); renderRuns(); renderCases();
-</script>
-</body>
-</html>
-"""
     out_path.write_text(html, encoding="utf-8")
     return out_path

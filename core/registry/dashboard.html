@@ -1,0 +1,872 @@
+<!doctype html>
+<html lang="en" data-shared-template="cutter-nautical-v1">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>cutter-lm · Experiment Deck</title>
+<style>
+  :root {
+    --paper: #f4eedd;
+    --paper-card: #fbf7ea;
+    --paper-deep: #ece3cc;
+    --ink: #16324a;
+    --ink-soft: #48617a;
+    --ink-faint: #8296a8;
+    --teal: #2c8c7e;
+    --teal-deep: #1e6a5e;
+    --teal-wash: rgba(44, 140, 126, 0.10);
+    --brass: #a97e2f;
+    --signal: #b04a3e;
+    --sea: #3a7ca5;
+    --line: rgba(22, 50, 74, 0.16);
+    --line-strong: rgba(22, 50, 74, 0.34);
+    --shadow: 0 2px 0 rgba(22, 50, 74, 0.08), 0 10px 24px rgba(22, 50, 74, 0.10);
+    --radius: 10px;
+    --mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    background:
+      repeating-linear-gradient(0deg, transparent 0 34px, rgba(22, 50, 74, 0.025) 34px 35px),
+      radial-gradient(1100px 420px at 85% -8%, rgba(58, 124, 165, 0.10), transparent 65%),
+      radial-gradient(900px 480px at 0% 0%, rgba(44, 140, 126, 0.09), transparent 60%),
+      var(--paper);
+  }
+  a { color: var(--teal-deep); }
+  code, .mono { font-family: var(--mono); font-size: 12px; }
+
+  /* ---- masthead & navigation ---- */
+  .masthead {
+    position: sticky; top: 0; z-index: 30;
+    background: var(--ink);
+    color: var(--paper);
+    border-bottom: 3px solid var(--brass);
+    box-shadow: 0 3px 14px rgba(22, 50, 74, 0.35);
+  }
+  .masthead-inner {
+    max-width: 1220px; margin: 0 auto; padding: 10px 18px;
+    display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; }
+  .brand-mark { width: 30px; height: 30px; flex: none; }
+  .brand-name { font-size: 16px; font-weight: 700; letter-spacing: 0.14em; }
+  .brand-sub { font-size: 11px; letter-spacing: 0.08em; color: rgba(244, 238, 221, 0.66); text-transform: uppercase; }
+  .deck-nav { display: flex; gap: 2px; flex-wrap: wrap; }
+  .deck-nav a {
+    color: rgba(244, 238, 221, 0.82); text-decoration: none; font-size: 12px;
+    letter-spacing: 0.06em; text-transform: uppercase; font-weight: 600;
+    padding: 6px 10px; border-radius: 6px; border: 1px solid transparent;
+  }
+  .deck-nav a:hover { color: #fff; background: rgba(244, 238, 221, 0.10); }
+  .deck-nav a.active { color: #fff; border-color: rgba(169, 126, 47, 0.7); background: rgba(44, 140, 126, 0.28); }
+  .deck-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .status-badge {
+    font-family: var(--mono); font-size: 11px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid rgba(44, 140, 126, 0.75); color: #7fd6c8; background: rgba(44, 140, 126, 0.16);
+    white-space: nowrap;
+  }
+  .status-badge.offline { border-color: rgba(176, 74, 62, 0.8); color: #e8a79d; background: rgba(176, 74, 62, 0.18); }
+
+  button, select, input[type="search"] {
+    font: inherit; font-size: 12px; color: var(--ink);
+    background: var(--paper-card); border: 1px solid var(--line-strong);
+    border-radius: 7px; padding: 5px 11px; outline: none;
+  }
+  .masthead button, .masthead select { background: rgba(244, 238, 221, 0.10); color: var(--paper); border-color: rgba(244, 238, 221, 0.35); }
+  .masthead button { cursor: pointer; }
+  .masthead button:hover { background: rgba(244, 238, 221, 0.2); }
+  .masthead button.active { border-color: var(--teal); color: #7fd6c8; background: rgba(44, 140, 126, 0.25); }
+  button.plain { cursor: pointer; }
+  button.plain:hover { border-color: var(--teal); color: var(--teal-deep); }
+  button.plain.active { background: var(--teal-wash); border-color: var(--teal); color: var(--teal-deep); font-weight: 600; }
+
+  main { max-width: 1220px; margin: 0 auto; padding: 22px 18px 60px; }
+  section { margin-bottom: 34px; scroll-margin-top: 84px; }
+  .section-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .section-head h2 {
+    margin: 0; font-size: 15px; letter-spacing: 0.10em; text-transform: uppercase; color: var(--ink);
+  }
+  .section-head h2::after { content: ""; display: block; width: 46px; height: 3px; background: var(--brass); margin-top: 4px; border-radius: 2px; }
+  .section-note { font-size: 12px; color: var(--ink-soft); }
+
+  .card {
+    background: var(--paper-card); border: 1px solid var(--line);
+    border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px;
+  }
+  .card h3 { margin: 0 0 10px; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-soft); }
+  .grid { display: grid; gap: 14px; }
+  .kpis { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+  .two-col { grid-template-columns: 1.6fr 1fr; }
+  @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+  .kpi-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--ink-soft); }
+  .kpi-val { font-size: 27px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; color: var(--ink); }
+  .kpi-note { font-size: 12px; color: var(--ink-faint); margin-top: 2px; }
+
+  .empty {
+    padding: 18px 14px; border: 1px dashed var(--line-strong); border-radius: 8px;
+    color: var(--ink-soft); font-size: 13px; background: rgba(236, 227, 204, 0.45);
+  }
+  .empty strong { color: var(--ink); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.07em; color: var(--ink-soft); font-weight: 600; }
+  tbody tr.clickable { cursor: pointer; }
+  tbody tr.clickable:hover { background: var(--teal-wash); }
+  tbody tr.selected { background: var(--teal-wash); box-shadow: inset 3px 0 0 var(--teal); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12px; }
+  .table-scroll { overflow-x: auto; }
+
+  .pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; }
+  .pill.pass { background: rgba(44, 140, 126, 0.16); color: var(--teal-deep); }
+  .pill.fail { background: rgba(176, 74, 62, 0.14); color: var(--signal); }
+  .pill.muted { background: rgba(22, 50, 74, 0.08); color: var(--ink-soft); }
+
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-soft); margin-bottom: 8px; }
+  .legend .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  svg text { font-family: var(--sans); }
+  .axis-label { fill: var(--ink-faint); font-size: 10px; }
+  .chart-wrap { width: 100%; }
+  .chart-wrap svg { width: 100%; height: auto; display: block; }
+
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .controls input[type="search"] { min-width: 220px; flex: 1 1 220px; }
+
+  .case-detail { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  @media (max-width: 720px) { .case-detail { grid-template-columns: 1fr; } }
+  .case-pane { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: rgba(251, 247, 234, 0.8); }
+  .case-pane h4 { margin: 0 0 8px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-soft); }
+  .case-pane pre {
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font-family: var(--mono); font-size: 12px; color: var(--ink);
+    max-height: 260px; overflow: auto;
+  }
+  .case-pane.expected { border-left: 3px solid var(--teal); }
+  .case-pane.prediction { border-left: 3px solid var(--brass); }
+  .case-meta { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--ink-soft); margin-bottom: 10px; }
+  .case-error { margin-top: 10px; font-size: 12px; color: var(--signal); font-family: var(--mono); }
+
+  .confusion td, .confusion th { text-align: center; font-variant-numeric: tabular-nums; }
+  .confusion td.cell { min-width: 54px; font-family: var(--mono); font-size: 12px; }
+  .confusion th.rowlab { text-align: right; font-family: var(--mono); font-size: 11px; text-transform: none; letter-spacing: 0; }
+
+  footer { max-width: 1220px; margin: 0 auto; padding: 0 18px 40px; color: var(--ink-faint); font-size: 12px; }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+        <circle cx="16" cy="16" r="14" fill="none" stroke="#a97e2f" stroke-width="2"/>
+        <circle cx="16" cy="16" r="9.5" fill="none" stroke="rgba(244,238,221,0.5)" stroke-width="1"/>
+        <path d="M16 4 L19 16 L16 28 L13 16 Z" fill="#7fd6c8"/>
+        <path d="M4 16 L16 13 L28 16 L16 19 Z" fill="#f4eedd"/>
+        <circle cx="16" cy="16" r="2.2" fill="#16324a"/>
+      </svg>
+      <div>
+        <div class="brand-name">CUTTER·LM</div>
+        <div class="brand-sub" id="brand-project">experiment deck</div>
+      </div>
+    </div>
+    <nav class="deck-nav" id="deck-nav" aria-label="Sections">
+      <a href="#overview" data-nav="overview" class="active">Overview</a>
+      <a href="#training" data-nav="training">Training</a>
+      <a href="#runs" data-nav="runs">Runs</a>
+      <a href="#categories" data-nav="categories">Categories</a>
+      <a href="#failures" data-nav="failures">Failures</a>
+      <a href="#dataset" data-nav="dataset">Dataset</a>
+      <a href="#host" data-nav="host">Host</a>
+      <a href="#provenance" data-nav="provenance">Provenance</a>
+    </nav>
+    <div class="deck-controls" id="deck-controls">
+      <select id="proj-select" hidden aria-label="Project"></select>
+      <button id="refresh-btn" hidden>Refresh</button>
+      <button id="poll-btn" hidden class="active">Auto 5s: ON</button>
+      <span class="status-badge" id="status-badge">…</span>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="overview">
+    <div class="section-head"><h2>Overview</h2><span class="section-note" id="overview-note"></span></div>
+    <div class="grid kpis" id="kpis"></div>
+  </section>
+
+  <section id="training">
+    <div class="section-head"><h2>Training &amp; Validation</h2><span class="section-note">Parsed live from each run's train.log — solid line = validation, faint = train.</span></div>
+    <div class="card">
+      <div class="legend" id="loss-legend"></div>
+      <div class="chart-wrap" id="loss-chart"></div>
+    </div>
+  </section>
+
+  <section id="runs">
+    <div class="section-head"><h2>Runs</h2><span class="section-note">Click a run to focus categories, confusion matrix, and failures below.</span></div>
+    <div class="grid two-col">
+      <div class="card">
+        <h3>Accuracy across runs</h3>
+        <div class="chart-wrap" id="accuracy-chart"></div>
+      </div>
+      <div class="card">
+        <h3>Latency (p50 / p95, ms)</h3>
+        <div class="chart-wrap" id="latency-chart"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3>Size &amp; memory</h3>
+      <div class="chart-wrap" id="size-chart"></div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <div class="table-scroll"><table>
+        <thead><tr>
+          <th>Run</th><th>Model</th><th>Created</th><th class="num">Accuracy</th><th class="num">p50</th><th class="num">p95</th><th class="num">Size MB</th><th class="num">Mem MB</th><th class="num">Final val loss</th>
+        </tr></thead>
+        <tbody id="runs-body"></tbody>
+      </table></div>
+    </div>
+  </section>
+
+  <section id="categories">
+    <div class="section-head"><h2>Categories</h2><span class="section-note" id="categories-note"></span></div>
+    <div class="grid two-col">
+      <div class="card">
+        <h3>Pass rate by category — focused run</h3>
+        <div class="chart-wrap" id="category-chart"></div>
+      </div>
+      <div class="card">
+        <h3>Confusion — expected (rows) vs predicted (cols)</h3>
+        <div class="table-scroll" id="confusion-box"></div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:14px">
+      <h3>Category comparison across runs</h3>
+      <div class="table-scroll" id="category-compare"></div>
+    </div>
+  </section>
+
+  <section id="failures">
+    <div class="section-head"><h2>Failures</h2><span class="section-note" id="failures-note"></span></div>
+    <div class="card">
+      <div class="controls">
+        <button class="plain active" data-filter="fail">Failing</button>
+        <button class="plain" data-filter="pass">Passing</button>
+        <button class="plain" data-filter="all">All cases</button>
+        <input type="search" id="case-search" placeholder="Search id, category, error, expected, prediction…" />
+      </div>
+      <div class="table-scroll"><table>
+        <thead><tr><th>ID</th><th>Category</th><th>Result</th><th>Error</th><th class="num">Latency</th></tr></thead>
+        <tbody id="cases-body"></tbody>
+      </table></div>
+      <div id="case-detail"></div>
+    </div>
+  </section>
+
+  <section id="dataset">
+    <div class="section-head"><h2>Dataset</h2><span class="section-note" id="dataset-note"></span></div>
+    <div class="grid two-col">
+      <div class="card">
+        <h3>Quality report (data_dir/quality.json)</h3>
+        <div id="quality-box"></div>
+      </div>
+      <div class="card">
+        <h3>Local train.jsonl preview</h3>
+        <div id="preview-box"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="host">
+    <div class="section-head"><h2>Host</h2><span class="section-note" id="host-note"></span></div>
+    <div class="grid kpis" id="host-cards"></div>
+  </section>
+
+  <section id="provenance">
+    <div class="section-head"><h2>Provenance</h2><span class="section-note">Everything on this page traces back to the sources listed here.</span></div>
+    <div class="card">
+      <div class="table-scroll"><table><tbody id="provenance-body"></tbody></table></div>
+      <div class="controls" style="margin-top:12px; margin-bottom:0">
+        <button class="plain" id="export-btn">Export payload &amp; provenance (JSON)</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>cutter-lm experiment deck · offline single file · no external requests</footer>
+
+<script>
+"use strict";
+const DATA = __PAYLOAD_JSON__;
+
+const RUN_COLORS = ["#2c8c7e", "#3a7ca5", "#a97e2f", "#b04a3e", "#5b6e9e", "#7a5b8f", "#4e8a3d", "#8c5b3a"];
+const state = {
+  project: DATA.project,
+  selectedRunId: null,
+  caseFilter: "fail",
+  query: "",
+  detailCaseId: null,
+  nav: "overview",
+};
+let payload = DATA;
+let autoPoll = true;
+let pollTimer = null;
+
+// ---------- helpers ----------
+const $ = (id) => document.getElementById(id);
+function esc(v) {
+  if (v === null || v === undefined) return "";
+  return String(v)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+const fmtPct01 = (v) => v === null || v === undefined ? "—" : (v * 100).toFixed(1) + "%";
+const fmtPct100 = (v) => v === null || v === undefined ? "—" : Number(v).toFixed(1) + "%";
+const fmtMs = (v) => v === null || v === undefined ? "—" : Number(v).toFixed(1) + " ms";
+const fmtNum = (v) => v === null || v === undefined ? "—" : Number(v).toFixed(1);
+const fmtBytes = (b) => {
+  if (b === null || b === undefined) return "—";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let n = b, i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return n.toFixed(i === 0 ? 0 : 1) + " " + units[i];
+};
+function emptyState(msg) { return '<div class="empty">' + msg + "</div>"; }
+
+function runs() { return payload.runs || []; }
+function selectedRun() {
+  const list = runs();
+  return list.find(r => r.run_id === state.selectedRunId) || list[list.length - 1] || null;
+}
+function runAccuracy(run) { return run.results && run.results.accuracy !== null && run.results.accuracy !== undefined ? run.results.accuracy : null; }
+function runLatency(run) {
+  if (run.results && run.results.latency) return run.results.latency;
+  const s = run.summary || {};
+  if (s.p50_ms !== undefined || s.p95_ms !== undefined) {
+    return { p50_ms: s.p50_ms === undefined ? null : s.p50_ms, p95_ms: s.p95_ms === undefined ? null : s.p95_ms, source: "eval.log" };
+  }
+  return null;
+}
+function runColor(runId) {
+  const list = runs();
+  const idx = list.findIndex(r => r.run_id === runId);
+  return RUN_COLORS[(idx < 0 ? 0 : idx) % RUN_COLORS.length];
+}
+
+// ---------- tiny SVG chart kit (offline, no libraries) ----------
+function svgOpen(w, h) {
+  return '<svg viewBox="0 0 ' + w + " " + h + '" role="img">';
+}
+function axisY(w, h, m, max, fmt) {
+  let out = "";
+  const ticks = 4;
+  for (let i = 0; i <= ticks; i++) {
+    const val = (max / ticks) * i;
+    const y = h - m.b - (val / max) * (h - m.t - m.b);
+    out += '<line x1="' + m.l + '" x2="' + (w - m.r) + '" y1="' + y + '" y2="' + y + '" stroke="rgba(22,50,74,0.10)" stroke-dasharray="3,3"/>';
+    out += '<text class="axis-label" x="' + (m.l - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + esc(fmt(val)) + "</text>";
+  }
+  return out;
+}
+function groupedBarChart(groups, opts) {
+  // groups: [{label, bars:[{value, color, title}]}] ; value null-safe
+  if (!groups.length) return "";
+  const w = opts.width || 560, h = opts.height || 240;
+  const m = { t: 14, r: 12, b: 46, l: 44 };
+  const plotW = w - m.l - m.r, plotH = h - m.t - m.b;
+  const allVals = groups.flatMap(g => g.bars.map(b => b.value)).filter(v => v !== null && v !== undefined);
+  if (!allVals.length) return "";
+  const max = opts.yMax || Math.max(...allVals) * 1.15 || 1;
+  const gw = plotW / groups.length;
+  const nBars = Math.max(1, ...groups.map(g => g.bars.length));
+  const bw = Math.min(34, (gw * 0.72) / nBars);
+  let out = svgOpen(w, h) + axisY(w, h, m, max, opts.yFmt || ((v) => String(Math.round(v))));
+  groups.forEach((g, gi) => {
+    const cx = m.l + gw * gi + gw / 2;
+    const start = cx - (g.bars.length * bw) / 2;
+    g.bars.forEach((bar, bi) => {
+      if (bar.value !== null && bar.value !== undefined) {
+        const bh = Math.max(1, (bar.value / max) * plotH);
+        const x = start + bi * bw;
+        const y = h - m.b - bh;
+        out += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + (bw - 2).toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + bar.color + '">' +
+          "<title>" + esc(bar.title) + "</title></rect>";
+        if (opts.valueLabels !== false) {
+          out += '<text class="axis-label" x="' + (x + (bw - 2) / 2).toFixed(1) + '" y="' + (y - 3).toFixed(1) + '" text-anchor="middle">' + esc(opts.barLabel ? opts.barLabel(bar.value) : String(Math.round(bar.value))) + "</text>";
+        }
+      }
+    });
+    const label = String(g.label);
+    const short = label.length > 14 ? label.slice(0, 13) + "…" : label;
+    out += '<text class="axis-label" x="' + cx.toFixed(1) + '" y="' + (h - m.b + 14) + '" text-anchor="end" transform="rotate(-24 ' + cx.toFixed(1) + " " + (h - m.b + 14) + ')">' + esc(short) + "</text>";
+  });
+  out += '<line x1="' + m.l + '" x2="' + (w - m.r) + '" y1="' + (h - m.b) + '" y2="' + (h - m.b) + '" stroke="rgba(22,50,74,0.34)"/>';
+  return out + "</svg>";
+}
+function lineChart(series, opts) {
+  // series: [{name, color, pts:[{x,y}], faint}]
+  if (!series.length) return "";
+  const w = opts.width || 1080, h = opts.height || 260;
+  const m = { t: 14, r: 16, b: 30, l: 46 };
+  const plotW = w - m.l - m.r, plotH = h - m.t - m.b;
+  const xs = series.flatMap(s => s.pts.map(p => p.x));
+  const ys = series.flatMap(s => s.pts.map(p => p.y));
+  if (!xs.length) return "";
+  const xMin = 0, xMax = Math.max(...xs) || 1;
+  const yMax = Math.max(...ys) * 1.08 || 1;
+  const X = (x) => m.l + ((x - xMin) / (xMax - xMin || 1)) * plotW;
+  const Y = (y) => h - m.b - ((y - 0) / yMax) * plotH;
+  let out = svgOpen(w, h);
+  for (let i = 0; i <= 4; i++) {
+    const val = (yMax / 4) * i;
+    const y = Y(val);
+    out += '<line x1="' + m.l + '" x2="' + (w - m.r) + '" y1="' + y + '" y2="' + y + '" stroke="rgba(22,50,74,0.10)" stroke-dasharray="3,3"/>';
+    out += '<text class="axis-label" x="' + (m.l - 6) + '" y="' + (y + 3) + '" text-anchor="end">' + val.toFixed(2) + "</text>";
+  }
+  for (let i = 0; i <= 5; i++) {
+    const val = (xMax / 5) * i;
+    out += '<text class="axis-label" x="' + X(val).toFixed(1) + '" y="' + (h - m.b + 16) + '" text-anchor="middle">' + Math.round(val) + "</text>";
+  }
+  series.forEach((s) => {
+    const pts = s.pts.map(p => X(p.x).toFixed(1) + "," + Y(p.y).toFixed(1)).join(" ");
+    out += '<polyline points="' + pts + '" fill="none" stroke="' + s.color + '" stroke-width="' + (s.faint ? 1.4 : 2.4) + '" stroke-opacity="' + (s.faint ? 0.4 : 0.95) + '"/>';
+    if (!s.faint) {
+      s.pts.forEach(p => {
+        out += '<circle cx="' + X(p.x).toFixed(1) + '" cy="' + Y(p.y).toFixed(1) + '" r="3" fill="' + s.color + '"><title>' +
+          esc(s.name + " · step " + p.x + " · " + Number(p.y).toFixed(4)) + "</title></circle>";
+      });
+    }
+  });
+  out += '<line x1="' + m.l + '" x2="' + (w - m.r) + '" y1="' + (h - m.b) + '" y2="' + (h - m.b) + '" stroke="rgba(22,50,74,0.34)"/>';
+  out += '<line x1="' + m.l + '" x2="' + m.l + '" y1="' + m.t + '" y2="' + (h - m.b) + '" stroke="rgba(22,50,74,0.34)"/>';
+  return out + "</svg>";
+}
+
+// ---------- sections ----------
+function renderOverview() {
+  const list = runs();
+  const evaluated = list.filter(r => runAccuracy(r) !== null);
+  const best = evaluated.reduce((a, b) => (runAccuracy(b) > runAccuracy(a) ? b : a), null);
+  const latencies = list.map(r => ({ r, l: runLatency(r) })).filter(x => x.l && x.l.p50_ms !== null && x.l.p50_ms !== undefined);
+  const fastest = latencies.reduce((a, b) => (a === null || b.l.p50_ms < a.l.p50_ms ? b : a), null);
+  const sized = list.filter(r => r.size_mb !== null && r.size_mb !== undefined);
+  const smallest = sized.reduce((a, b) => (a === null || b.size_mb < a.size_mb ? b : a), null);
+  const cards = [
+    ["Runs tracked", String(list.length), list.length + " on disk under artifacts"],
+    ["Evaluated (results.json)", String(evaluated.length), evaluated.length ? "with per-case reports" : "no eval-reports/results.json found yet"],
+    ["Best accuracy", best ? fmtPct01(runAccuracy(best)) : "—", best ? best.run_id : "—"],
+    ["Fastest p50", fastest ? fmtMs(fastest.l.p50_ms) : "—", fastest ? fastest.r.run_id + (fastest.l.source ? " (" + fastest.l.source + ")" : "") : "—"],
+    ["Smallest export", smallest ? fmtNum(smallest.size_mb) + " MB" : "—", smallest ? smallest.run_id + " (4-bit fused)" : "no fused manifests yet"],
+  ];
+  $("kpis").innerHTML = cards.map(c =>
+    '<div class="card"><div class="kpi-label">' + esc(c[0]) + '</div><div class="kpi-val">' + esc(c[1]) + '</div><div class="kpi-note">' + esc(c[2]) + "</div></div>"
+  ).join("");
+  $("overview-note").textContent = payload.mode === "live"
+    ? "Live from the registry disk · project " + payload.project
+    : "Static export generated " + payload.generated_at;
+}
+
+function renderTraining() {
+  const withCurves = runs().filter(r => r.loss && ((r.loss.train && r.loss.train.length) || (r.loss.val && r.loss.val.length)));
+  if (!withCurves.length) {
+    $("loss-chart").innerHTML = emptyState("<strong>No train.log curves yet.</strong> Start a training run and the loss trace will appear here — this page never draws synthetic curves.");
+    $("loss-legend").innerHTML = "";
+    return;
+  }
+  const groups = [];
+  withCurves.forEach(r => {
+    if (r.loss.train && r.loss.train.length) groups.push({ name: r.run_id + " (train)", color: runColor(r.run_id), pts: r.loss.train, faint: true });
+    if (r.loss.val && r.loss.val.length) groups.push({ name: r.run_id + " (val)", color: runColor(r.run_id), pts: r.loss.val, faint: false });
+  });
+  $("loss-legend").innerHTML = withCurves.map(r =>
+    '<span><span class="swatch" style="background:' + runColor(r.run_id) + '"></span>' + esc(r.run_id) + "</span>"
+  ).join("");
+  $("loss-chart").innerHTML = groups.length
+    ? lineChart(groups, {})
+    : emptyState("Curves present but empty.");
+}
+
+function renderRunsCharts() {
+  const list = runs();
+  const accGroups = list.filter(r => runAccuracy(r) !== null)
+    .map(r => ({ label: r.run_id, bars: [{ value: runAccuracy(r) * 100, color: runColor(r.run_id), title: r.run_id + " accuracy " + fmtPct01(runAccuracy(r)) }] }));
+  $("accuracy-chart").innerHTML = accGroups.length
+    ? groupedBarChart(accGroups, { yMax: 100, yFmt: v => Math.round(v) + "%" })
+    : emptyState("<strong>No per-case accuracy yet.</strong> Accuracy comes from eval-reports/results.json; legacy eval.log summaries appear under latency instead.");
+
+  const latGroups = list.filter(r => runLatency(r))
+    .map(r => {
+      const l = runLatency(r);
+      return {
+        label: r.run_id,
+        bars: [
+          { value: l.p50_ms === undefined ? null : l.p50_ms, color: "#2c8c7e", title: r.run_id + " p50 " + fmtMs(l.p50_ms) },
+          { value: l.p95_ms === undefined ? null : l.p95_ms, color: "#a97e2f", title: r.run_id + " p95 " + fmtMs(l.p95_ms) },
+        ],
+      };
+    });
+  $("latency-chart").innerHTML = latGroups.length
+    ? groupedBarChart(latGroups, { yFmt: v => Math.round(v) + "ms" })
+    : emptyState("<strong>No latency recorded.</strong> p50/p95 come from results.json case latencies or the legacy eval.log summary.");
+
+  const sizeGroups = list.filter(r => (r.size_mb !== null && r.size_mb !== undefined) || (r.memory_mb !== null && r.memory_mb !== undefined))
+    .map(r => ({
+      label: r.run_id,
+      bars: [
+        { value: r.size_mb === undefined ? null : r.size_mb, color: "#3a7ca5", title: r.run_id + " fused size " + fmtNum(r.size_mb) + " MB" },
+        { value: r.memory_mb === undefined ? null : r.memory_mb, color: "#7a5b8f", title: r.run_id + " peak memory " + fmtNum(r.memory_mb) + " MB" },
+      ],
+    }));
+  $("size-chart").innerHTML = sizeGroups.length
+    ? groupedBarChart(sizeGroups, { yFmt: v => Math.round(v) + "MB" })
+    : emptyState("<strong>No size or memory figures yet.</strong> Size comes from fused-4bit/manifest.json; memory from recorded eval metrics.");
+}
+
+function renderRunsTable() {
+  const list = runs();
+  if (!list.length) {
+    $("runs-body").innerHTML = '<tr><td colspan="9">' + emptyState("<strong>No runs on disk yet.</strong> Runs appear here once artifacts/&lt;project&gt;/runs contains a run.json.") + "</td></tr>";
+    return;
+  }
+  const sel = selectedRun();
+  $("runs-body").innerHTML = list.map(r => {
+    const lat = runLatency(r);
+    const valPts = r.loss && r.loss.val && r.loss.val.length ? r.loss.val[r.loss.val.length - 1] : null;
+    return '<tr class="clickable' + (sel && r.run_id === sel.run_id ? " selected" : "") + '" data-run-id="' + esc(r.run_id) + '">' +
+      "<td><strong>" + esc(r.run_id) + "</strong></td>" +
+      "<td>" + esc(r.model_alias) + "</td>" +
+      '<td class="mono">' + esc(r.created_at || "—") + "</td>" +
+      '<td class="num">' + (runAccuracy(r) !== null ? fmtPct01(runAccuracy(r)) : "—") + "</td>" +
+      '<td class="num">' + (lat && lat.p50_ms !== null && lat.p50_ms !== undefined ? fmtNum(lat.p50_ms) : "—") + "</td>" +
+      '<td class="num">' + (lat && lat.p95_ms !== null && lat.p95_ms !== undefined ? fmtNum(lat.p95_ms) : "—") + "</td>" +
+      '<td class="num">' + (r.size_mb === null || r.size_mb === undefined ? "—" : fmtNum(r.size_mb)) + "</td>" +
+      '<td class="num">' + (r.memory_mb === null || r.memory_mb === undefined ? "—" : fmtNum(r.memory_mb)) + "</td>" +
+      '<td class="num">' + (valPts ? Number(valPts.loss).toFixed(3) : "—") + "</td>" +
+      "</tr>";
+  }).join("");
+}
+
+function renderCategories() {
+  const run = selectedRun();
+  const note = $("categories-note");
+  const res = run && run.results;
+  note.textContent = res ? "Focused run: " + run.run_id : "";
+
+  if (!res || !Object.keys(res.categories || {}).length) {
+    $("category-chart").innerHTML = emptyState("<strong>No category data for this run.</strong> Categories come from eval-reports/results.json cases.");
+    $("confusion-box").innerHTML = emptyState("<strong>No confusion matrix available.</strong> It is derived from expected vs prediction labels in results.json.");
+  } else {
+    const groups = Object.entries(res.categories).map(([cat, s]) => ({
+      label: cat,
+      bars: [{ value: s.total ? (s.pass / s.total) * 100 : 0, color: "#2c8c7e", title: cat + ": " + s.pass + "/" + s.total + " (" + fmtPct01(s.total ? s.pass / s.total : null) + ")" }],
+    }));
+    $("category-chart").innerHTML = groupedBarChart(groups, { yMax: 100, yFmt: v => Math.round(v) + "%" });
+    const conf = res.confusion;
+    if (!conf || !conf.labels.length) {
+      $("confusion-box").innerHTML = emptyState("Labels missing on cases — cannot build a confusion matrix honestly.");
+    } else {
+      const max = Math.max(1, ...conf.matrix.flat());
+      let html = '<table class="confusion"><thead><tr><th class="rowlab">exp ↓ / pred →</th>' + conf.labels.map(l => "<th class='mono' title='predicted: " + esc(l) + "'>" + esc(l) + "</th>").join("") + "</tr></thead><tbody>";
+      conf.labels.forEach((lab, i) => {
+        html += "<tr><th class='rowlab'>exp: " + esc(lab) + "</th>";
+        conf.matrix[i].forEach((n, j) => {
+          const alpha = n === 0 ? 0 : 0.12 + 0.55 * (n / max);
+          html += '<td class="cell" style="background:rgba(44,140,126,' + alpha.toFixed(2) + ')"><span title="expected ' + esc(lab) + " → predicted " + esc(conf.labels[j]) + ": " + n + '">' + (n || "·") + "</span></td>";
+        });
+        html += "</tr>";
+      });
+      $("confusion-box").innerHTML = html + "</tbody></table>";
+    }
+  }
+
+  const withRes = runs().filter(r => r.results && Object.keys(r.results.categories || {}).length);
+  if (!withRes.length) {
+    $("category-compare").innerHTML = emptyState("<strong>Nothing to compare yet.</strong> Category comparison needs at least one run with results.json.");
+    return;
+  }
+  const cats = [...new Set(withRes.flatMap(r => Object.keys(r.results.categories)))].sort();
+  let html = '<table><thead><tr><th>Category</th>' + withRes.map(r => '<th class="num">' + esc(r.run_id) + "</th>").join("") + "</tr></thead><tbody>";
+  cats.forEach(cat => {
+    html += "<tr><td>" + esc(cat) + "</td>";
+    withRes.forEach(r => {
+      const s = r.results.categories[cat];
+      html += '<td class="num">' + (s ? s.pass + "/" + s.total + " (" + fmtPct01(s.total ? s.pass / s.total : null) + ")" : "—") + "</td>";
+    });
+    html += "</tr>";
+  });
+  $("category-compare").innerHTML = html + "</tbody></table>";
+}
+
+function filteredCases() {
+  const run = selectedRun();
+  const cases = run && run.results ? run.results.cases : [];
+  const q = state.query.toLowerCase();
+  return cases.filter(c => {
+    if (state.caseFilter === "fail" && c.passed) return false;
+    if (state.caseFilter === "pass" && !c.passed) return false;
+    if (!q) return true;
+    return [c.id, c.category, c.error, JSON.stringify(c.expected ?? ""), JSON.stringify(c.prediction ?? "")]
+      .some(v => String(v).toLowerCase().includes(q));
+  });
+}
+
+function renderFailures() {
+  const run = selectedRun();
+  const note = $("failures-note");
+  const res = run && run.results;
+  if (!res) {
+    note.textContent = "";
+    $("cases-body").innerHTML = '<tr><td colspan="5">' + emptyState("<strong>This run has no results.json cases.</strong> Pick another run, or run the eval harness to produce eval-reports/results.json.") + "</td></tr>";
+    $("case-detail").innerHTML = "";
+    return;
+  }
+  const failing = res.cases.filter(c => !c.passed).length;
+  note.textContent = "Focused run: " + run.run_id + " · " + res.passed + "/" + res.total + " passing · " + failing + " failing";
+  const rows = filteredCases();
+  if (!rows.length) {
+    $("cases-body").innerHTML = '<tr><td colspan="5">' + emptyState("No cases match the current filter.") + "</td></tr>";
+    $("case-detail").innerHTML = "";
+    return;
+  }
+  $("cases-body").innerHTML = rows.map(c =>
+    '<tr class="clickable' + (state.detailCaseId === c.id ? " selected" : "") + '" data-case-id="' + esc(c.id) + '">' +
+    '<td class="mono">' + esc(c.id) + "</td><td>" + esc(c.category) + "</td>" +
+    '<td><span class="pill ' + (c.passed ? 'pass">PASS' : 'fail">FAIL') + "</span></td>" +
+    '<td class="mono">' + esc(c.error || "—") + "</td>" +
+    '<td class="num">' + (c.latency_ms === null || c.latency_ms === undefined ? "—" : fmtNum(c.latency_ms)) + "</td></tr>"
+  ).join("");
+  renderCaseDetail(run, rows);
+}
+
+function renderCaseDetail(run, rows) {
+  const pick = rows.find(c => c.id === state.detailCaseId) || rows.find(c => !c.passed) || rows[0];
+  if (!pick) { $("case-detail").innerHTML = ""; return; }
+  const show = (v) => {
+    if (v === null || v === undefined) return "(none)";
+    if (typeof v === "string") return v;
+    return JSON.stringify(v, null, 2);
+  };
+  $("case-detail").innerHTML =
+    '<div class="case-detail">' +
+      '<div class="case-pane expected"><h4>Expected</h4><pre>' + esc(show(pick.expected)) + "</pre></div>" +
+      '<div class="case-pane prediction"><h4>Prediction</h4><pre>' + esc(show(pick.prediction)) + "</pre></div>" +
+    "</div>" +
+    '<div class="case-meta" style="margin-top:10px"><span><strong>' + esc(pick.id) + '</strong></span><span>category: ' + esc(pick.category) + "</span>" +
+    "<span>run: " + esc(run.run_id) + "</span><span>latency: " + (pick.latency_ms === null || pick.latency_ms === undefined ? "—" : fmtMs(pick.latency_ms)) + "</span></div>" +
+    (pick.error ? '<div class="case-error">' + esc(pick.error) + "</div>" : "");
+}
+
+function flattenQuality(obj, prefix, out, depth) {
+  if (depth > 2 || obj === null || typeof obj !== "object") {
+    out.push([prefix, obj]);
+    return;
+  }
+  const entries = Array.isArray(obj) ? obj.map((v, i) => [i, v]) : Object.entries(obj);
+  if (!entries.length) { out.push([prefix, Array.isArray(obj) ? "[]" : "{}"]); return; }
+  entries.forEach(([k, v]) => flattenQuality(v, prefix ? prefix + "." + k : String(k), out, depth + 1));
+}
+
+function renderDataset() {
+  const ds = payload.dataset || {};
+  const note = $("dataset-note");
+  note.textContent = ds.available ? "Sources: " + [ds.quality_path, ds.train_path].filter(Boolean).join(" · ") : "";
+
+  if (ds.quality_error) {
+    $("quality-box").innerHTML = '<div class="empty"><strong>quality.json could not be read:</strong> ' + esc(ds.quality_error) + "</div>";
+  } else if (ds.quality === null || ds.quality === undefined) {
+    $("quality-box").innerHTML = emptyState("<strong>No quality.json in this project's data_dir.</strong> Run the filter pipeline to produce one.");
+  } else {
+    const flat = [];
+    flattenQuality(ds.quality, "", flat, 0);
+    $("quality-box").innerHTML = '<table><tbody>' + flat.map(([k, v]) =>
+      "<tr><td class='mono'>" + esc(k) + "</td><td class='num'>" + esc(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v)) + "</td></tr>"
+    ).join("") + "</tbody></table>";
+  }
+
+  const pv = ds.train_preview;
+  if (!pv) {
+    $("preview-box").innerHTML = emptyState("<strong>No local train.jsonl found.</strong> The preview reads only from this machine's data_dir — first 40 rows, truncated fields.");
+    return;
+  }
+  const head = '<div class="section-note" style="margin-bottom:8px">' +
+    (pv.truncated ? "Showing first " + pv.records.length + " of " + pv.total_lines + " rows" : "All " + pv.total_lines + " rows") +
+    " · local file only</div>";
+  if (!pv.records.length) {
+    $("preview-box").innerHTML = head + emptyState("train.jsonl exists but contains no readable records.");
+    return;
+  }
+  $("preview-box").innerHTML = head + '<div class="table-scroll" style="max-height:340px; overflow-y:auto"><table><thead><tr><th>#</th><th>Category</th><th>Prompt</th><th>Output</th></tr></thead><tbody>' +
+    pv.records.map(r =>
+      "<tr><td class='num'>" + r.line + "</td><td>" + esc(r.category) + "</td><td>" + esc(r.prompt) + "</td><td class='mono'>" + esc(r.output) + "</td></tr>"
+    ).join("") + "</tbody></table></div>";
+}
+
+function renderHost() {
+  const h = payload.host;
+  $("host-note").textContent = payload.mode === "static"
+    ? "Snapshot captured when this file was generated (static exports cannot poll the host)."
+    : "Standard-library snapshot from the dashboard host, refreshed with each poll.";
+  if (!h) {
+    $("host-cards").innerHTML = '<div style="grid-column:1/-1">' + emptyState("<strong>Host stats unavailable.</strong>") + "</div>";
+    return;
+  }
+  const diskPct = h.disk && h.disk.total ? ((h.disk.used / h.disk.total) * 100).toFixed(0) + "% used" : "";
+  const cards = [
+    ["Load average", h.load_avg ? h.load_avg.map(v => v.toFixed(2)).join(" / ") : "—", "1m / 5m / 15m"],
+    ["CPU cores", h.cpu_count === null ? "—" : String(h.cpu_count), h.machine || ""],
+    ["Disk free", h.disk ? fmtBytes(h.disk.free) : "—", h.disk ? fmtBytes(h.disk.total) + " total · " + diskPct : ""],
+    ["Process peak RSS", h.process_peak_rss_mb === null ? "—" : fmtNum(h.process_peak_rss_mb) + " MB", "dashboard process"],
+    ["Platform", h.platform || "—", "python " + (h.python || "?")],
+  ];
+  $("host-cards").innerHTML = cards.map(c =>
+    '<div class="card"><div class="kpi-label">' + esc(c[0]) + '</div><div class="kpi-val" style="font-size:19px">' + esc(c[1]) + '</div><div class="kpi-note">' + esc(c[2]) + "</div></div>"
+  ).join("");
+}
+
+function renderProvenance() {
+  const p = payload.provenance || {};
+  const rows = [
+    ["Generated at", p.generated_at || payload.generated_at],
+    ["Mode", p.mode || payload.mode],
+    ["Project", p.project || payload.project],
+    ["Runs directory", p.runs_dir],
+    ["Data directory", p.data_dir],
+    ["Generator", p.generator],
+  ];
+  $("provenance-body").innerHTML = rows.filter(r => r[1] !== undefined).map(r =>
+    "<tr><td>" + esc(r[0]) + "</td><td class='mono'>" + esc(r[1]) + "</td></tr>"
+  ).join("");
+}
+
+function setStatus(text, offline) {
+  const badge = $("status-badge");
+  badge.textContent = text;
+  badge.classList.toggle("offline", !!offline);
+}
+
+function renderAll() {
+  $("brand-project").textContent = payload.project + " · experiment deck";
+  renderOverview();
+  renderTraining();
+  renderRunsCharts();
+  renderRunsTable();
+  renderCategories();
+  renderFailures();
+  renderDataset();
+  renderHost();
+  renderProvenance();
+}
+
+function adoptPayload(next, { resetRun } = {}) {
+  payload = next;
+  const list = runs();
+  if (resetRun || !list.some(r => r.run_id === state.selectedRunId)) {
+    state.selectedRunId = list.length ? list[list.length - 1].run_id : null;
+    state.detailCaseId = null;
+  }
+  renderAll();
+}
+
+// ---------- live mode wiring ----------
+function pollOnce() {
+  fetch("/api/runs?project=" + encodeURIComponent(state.project), { cache: "no-store" })
+    .then(res => {
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return res.json();
+    })
+    .then(data => {
+      adoptPayload(data);
+      const t = new Date();
+      setStatus(runs().length + " run" + (runs().length === 1 ? "" : "s") + " · live " + t.toTimeString().slice(0, 8));
+    })
+    .catch(() => setStatus("offline — last data kept", true));
+}
+
+function setupControls() {
+  const sel = $("proj-select");
+  if (payload.mode !== "live") {
+    setStatus("static export · " + (payload.generated_at || ""), false);
+    return;
+  }
+  sel.hidden = false;
+  $("refresh-btn").hidden = false;
+  $("poll-btn").hidden = false;
+
+  const projects = payload.projects || [payload.project];
+  sel.innerHTML = projects.map(p => '<option value="' + esc(p) + '"' + (p === state.project ? " selected" : "") + ">" + esc(p) + "</option>").join("");
+  sel.addEventListener("change", () => {
+    state.project = sel.value;
+    pollOnce();
+  });
+  $("refresh-btn").addEventListener("click", pollOnce);
+  $("poll-btn").addEventListener("click", () => {
+    autoPoll = !autoPoll;
+    const btn = $("poll-btn");
+    btn.textContent = autoPoll ? "Auto 5s: ON" : "Auto 5s: OFF";
+    btn.classList.toggle("active", autoPoll);
+  });
+  pollTimer = setInterval(() => { if (autoPoll) pollOnce(); }, 5000);
+}
+
+// ---------- event wiring (delegation so re-renders never lose state) ----------
+function wireEvents() {
+  document.getElementById("runs-body").addEventListener("click", (ev) => {
+    const tr = ev.target.closest("tr[data-run-id]");
+    if (!tr) return;
+    state.selectedRunId = tr.getAttribute("data-run-id");
+    state.detailCaseId = null;
+    renderRunsTable();
+    renderCategories();
+    renderFailures();
+  });
+  document.getElementById("cases-body").addEventListener("click", (ev) => {
+    const tr = ev.target.closest("tr[data-case-id]");
+    if (!tr) return;
+    state.detailCaseId = tr.getAttribute("data-case-id");
+    renderFailures();
+  });
+  document.querySelectorAll("[data-filter]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.caseFilter = btn.getAttribute("data-filter");
+      document.querySelectorAll("[data-filter]").forEach(b => b.classList.toggle("active", b === btn));
+      renderFailures();
+    });
+  });
+  $("case-search").addEventListener("input", (ev) => {
+    state.query = ev.target.value;
+    renderFailures();
+  });
+  $("export-btn").addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cutter-lm-" + payload.project + "-payload.json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+  document.querySelectorAll("#deck-nav a").forEach(link => {
+    link.addEventListener("click", () => {
+      state.nav = link.getAttribute("data-nav");
+      document.querySelectorAll("#deck-nav a").forEach(l => l.classList.toggle("active", l === link));
+    });
+  });
+}
+
+adoptPayload(DATA, { resetRun: true });
+wireEvents();
+setupControls();
+</script>
+</body>
+</html>
