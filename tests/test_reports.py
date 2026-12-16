@@ -11,6 +11,7 @@ import pytest
 from core.eval.reports import (
     ALLOWED_AGGREGATE_METRICS,
     REPORT_KEYS,
+    BenchmarkHashMismatchError,
     ReportClobberError,
     generate_reports,
 )
@@ -26,7 +27,9 @@ def _result() -> dict:
         "benchmark_hash": "bench-9f3a1c",
         "model": MODEL_PATH,
         "metrics": {
-            "pass_rate": 94.5,
+            # evaluate emits pass_rate as a 0-1 fraction; reports must display it as percent.
+            "pass_rate": 0.945,
+            "throughput_tokens_per_s": 42.7,
             "latency_p50_ms": 128.4,
             "latency_p95_ms": 211.7,
             "internal_telemetry_score": UNLISTED_METRIC,
@@ -65,9 +68,14 @@ def _result() -> dict:
 
 def _comparison() -> dict:
     return {
-        "benchmark_hash": "bench-1111aa",
+        "benchmark_hash": "bench-9f3a1c",
         "model": "/Users/someone/secret-models/older/fused-4bit",
-        "metrics": {"pass_rate": 88.0, "latency_p50_ms": 150.0, "latency_p95_ms": 260.5},
+        "metrics": {
+            "pass_rate": 0.88,
+            "throughput_tokens_per_s": 51.2,
+            "latency_p50_ms": 150.0,
+            "latency_p95_ms": 260.5,
+        },
         "cases": [{"id": "old-1", "expected": SECRET_CASE_TEXT, "prediction": "nope", "passed": False}],
     }
 
@@ -96,19 +104,16 @@ def test_redacted_results_json_projects_allowlisted_aggregate_metrics_only(tmp_p
     payload = json.loads(paths["results_json"].read_text())
 
     assert set(payload["metrics"]) <= set(ALLOWED_AGGREGATE_METRICS)
+    # fractional pass_rate from evaluate is projected as percentage points
     assert payload["metrics"]["pass_rate"] == pytest.approx(94.5)
+    assert payload["metrics"]["throughput_tokens_per_s"] == pytest.approx(42.7)
     assert payload["metrics"]["latency_p50_ms"] == pytest.approx(128.4)
     assert payload["metrics"]["latency_p95_ms"] == pytest.approx(211.7)
     assert "internal_telemetry_score" not in payload["metrics"]
     assert "model" not in payload
     assert MODEL_PATH not in json.dumps(payload)
     assert "cases" not in payload
-    assert payload["case_counts"] == {
-        "total": 3,
-        "passed": 1,
-        "failed": 2,
-        "by_category": {"direct_answer": {"total": 1, "failed": 0}, "refusal": {"total": 2, "failed": 2}},
-    }
+    assert payload["case_counts"] == {"total": 3, "passed": 1, "failed": 2}
     assert payload["redacted"] is True
     assert payload["benchmark_hash"] == "bench-9f3a1c"
 
@@ -127,7 +132,25 @@ def test_redacted_html_withholds_raw_cases_model_paths_and_unlisted_metrics(tmp_
     assert "1234.5" not in joined
     # observed measurements stay labelled with their units
     assert "Pass rate" in joined and "94.5%" in joined
+    assert "Throughput" in joined and "42.7 tok/s" in joined
     assert "Latency p50" in joined and "128.4 ms" in joined
+    assert "Latency p95" in joined and "211.7 ms" in joined
+
+
+def test_redacted_withholds_arbitrary_category_names(tmp_path: Path):
+    result = _result()
+    result["cases"][1]["category"] = "/Users/someone/secret-models/cutter/fused-4bit"
+    result["cases"][2]["category"] = "cutter-example"
+
+    paths = generate_reports(result, tmp_path)
+    joined = "\n".join(p.read_text() for p in paths.values() if p.suffix == ".html")
+    payload = json.loads(paths["results_json"].read_text())
+
+    assert "/Users/someone/secret-models" not in joined
+    assert "cutter-example" not in joined
+    assert "Failures by category" not in joined
+    assert "by_category" not in payload["case_counts"]
+    assert "cutter-example" not in json.dumps(payload)
 
 
 def test_private_mode_writes_raw_results_to_separate_file(tmp_path: Path):
@@ -165,13 +188,32 @@ def test_comparison_html_renders_labelled_deltas_only_when_given(tmp_path: Path)
 
     assert "comparison_html" in paths
     doc = paths["comparison_html"].read_text()
-    assert "bench-9f3a1c" in doc and "bench-1111aa" in doc
+    assert "bench-9f3a1c" in doc
     assert "94.5%" in doc and "88.0%" in doc
+    assert "42.7 tok/s" in doc and "51.2 tok/s" in doc
     assert "128.4 ms" in doc and "150.0 ms" in doc
     assert "Δ" in doc
-    assert "+6.5" in doc and "-21.6 ms" in doc
+    assert "+6.5" in doc and "-21.6 ms" in doc and "-8.5 tok/s" in doc
     assert MODEL_PATH not in doc and _comparison()["model"] not in doc
     assert SECRET_CASE_TEXT not in doc
+
+
+def test_rejects_comparison_from_different_benchmark_before_writing_anything(tmp_path: Path):
+    other = _comparison()
+    other["benchmark_hash"] = "bench-2222bb"
+
+    with pytest.raises(BenchmarkHashMismatchError):
+        generate_reports(_result(), tmp_path, comparison=other)
+
+    assert not (tmp_path / "evaluation.html").exists()
+    assert not (tmp_path / "results.json").exists()
+
+
+def test_comparison_allows_unlabelled_baseline_hash(tmp_path: Path):
+    unlabelled = _comparison()
+    unlabelled["benchmark_hash"] = ""
+    paths = generate_reports(_result(), tmp_path, comparison=unlabelled)
+    assert "unlabelled" in paths["comparison_html"].read_text()
 
 
 def test_refuses_to_clobber_existing_files_and_leaves_them_untouched(tmp_path: Path):

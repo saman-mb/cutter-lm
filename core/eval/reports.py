@@ -16,11 +16,12 @@ from typing import Any
 
 SCHEMA = "cutter-lm.eval-report/1"
 
-# Aggregate metrics safe to share. `pass_rate` is expressed in percentage points
-# (0-100), not as a 0-1 fraction; unlisted metric names are dropped when redacted.
+# Aggregate metrics safe to share. `pass_rate` arrives from evaluate as a 0-1 fraction and
+# is projected to percentage points (0-100); unlisted metric names are dropped when redacted.
 ALLOWED_AGGREGATE_METRICS: tuple[str, ...] = (
     "pass_rate",
     "failure_rate",
+    "throughput_tokens_per_s",
     "cases_total",
     "cases_passed",
     "cases_failed",
@@ -32,6 +33,7 @@ ALLOWED_AGGREGATE_METRICS: tuple[str, ...] = (
 METRIC_LABELS: dict[str, str] = {
     "pass_rate": "Pass rate",
     "failure_rate": "Failure rate",
+    "throughput_tokens_per_s": "Throughput",
     "cases_total": "Cases observed",
     "cases_passed": "Cases passed",
     "cases_failed": "Cases failed",
@@ -43,6 +45,7 @@ METRIC_LABELS: dict[str, str] = {
 METRIC_UNITS: dict[str, str] = {
     "pass_rate": "%",
     "failure_rate": "%",
+    "throughput_tokens_per_s": "tok/s",
     "cases_total": "",
     "cases_passed": "",
     "cases_failed": "",
@@ -122,6 +125,10 @@ class ReportClobberError(FileExistsError):
     """Raised when a report path already exists; reports never overwrite existing files."""
 
 
+class BenchmarkHashMismatchError(ValueError):
+    """Raised when a comparison baseline comes from a different benchmark than the result."""
+
+
 def _numeric(value: Any) -> float | None:
     """Return value as a number when it is one, else None (bools are not measurements)."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -141,24 +148,19 @@ def _project_metrics(metrics: dict[str, Any], *, allowlisted_only: bool) -> dict
     if allowlisted_only:
         # Shareable ordering follows the allowlist so every artifact lists metrics the same way.
         projected = {name: projected[name] for name in ALLOWED_AGGREGATE_METRICS if name in projected}
+        # evaluate emits pass_rate as a 0-1 fraction; shareable metrics speak percentage points.
+        if "pass_rate" in projected:
+            projected["pass_rate"] = float(projected["pass_rate"]) * 100.0
     return projected
 
 
 def _case_counts(cases: list[dict[str, Any]]) -> dict[str, Any]:
-    by_category: dict[str, dict[str, int]] = {}
-    failed = 0
-    for case in cases:
-        category = str(case.get("category", "uncategorised"))
-        bucket = by_category.setdefault(category, {"total": 0, "failed": 0})
-        bucket["total"] += 1
-        if not case.get("passed"):
-            bucket["failed"] += 1
-            failed += 1
+    failed = sum(1 for case in cases if not case.get("passed"))
+    # Category labels are arbitrary free text, so only pure counts are shared.
     return {
         "total": len(cases),
         "passed": len(cases) - failed,
         "failed": failed,
-        "by_category": dict(sorted(by_category.items())),
     }
 
 
@@ -260,21 +262,6 @@ def _cards(metrics: dict[str, float], counts: dict[str, Any]) -> str:
     return f'  <div class="cards">\n{cards}\n  </div>'
 
 
-def _category_rows(counts: dict[str, Any]) -> str:
-    rows = "\n".join(
-        f'      <tr><td>{_esc(category)}</td><td class="num">{bucket["total"]}</td>'
-        f'<td class="num">{bucket["failed"]}</td></tr>'
-        for category, bucket in counts["by_category"].items()
-    )
-    return f"""    <table>
-      <caption>Aggregate case counts by category.</caption>
-      <thead><tr><th>Category</th><th class="num">Observed</th><th class="num">Failed</th></tr></thead>
-      <tbody>
-{rows}
-      </tbody>
-    </table>"""
-
-
 def _render_evaluation(
     *,
     benchmark_hash: str,
@@ -293,8 +280,6 @@ def _render_evaluation(
             '  <div class="notice">Redacted report: model identity, raw cases, and unlisted metric fields '
             "are withheld. Only allowlisted aggregate measurements are published.</div>"
         )
-        if counts["by_category"]:
-            body.append("  <h2>Failures by category</h2>\n" + _category_rows(counts))
     return _page("Evaluation report", visibility, benchmark_hash, "\n".join(body))
 
 
@@ -322,8 +307,6 @@ def _render_failures(
             '  <div class="notice">Redacted report: failing case content is withheld. '
             f"{counts['failed']} of {counts['total']} observed cases failed.</div>"
         )
-        if counts["by_category"]:
-            body.append("  <h2>Failures by category</h2>\n" + _category_rows(counts))
         return _page("Failure summary", "Redacted", benchmark_hash, "\n".join(body))
 
     body.append(f'  <div class="meta">{len(failing)} of {counts["total"]} observed cases failed.</div>')
@@ -460,6 +443,12 @@ def _validated_inputs(result: Any, comparison: Any) -> tuple[dict[str, Any], dic
         return result, None
     if not isinstance(comparison, dict):
         raise TypeError("comparison must be a dict")
+    current_hash = str(result.get("benchmark_hash", "") or "")
+    baseline_hash = str(comparison.get("benchmark_hash", "") or "")
+    if current_hash and baseline_hash and current_hash != baseline_hash:
+        raise BenchmarkHashMismatchError(
+            f"comparison requires the same benchmark: result hash {current_hash!r} != baseline hash {baseline_hash!r}"
+        )
     baseline = comparison.get("metrics")
     if not isinstance(baseline, dict):
         raise TypeError("comparison['metrics'] must be a dict of observed metrics")
