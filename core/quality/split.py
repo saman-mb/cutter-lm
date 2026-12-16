@@ -339,7 +339,7 @@ def filter_and_split(
     )
 
     kept: list[dict[str, Any]] = []
-    seen_conversations: dict[str, str] = {}  # normalized conversation input -> label
+    conversations: dict[str, list[tuple[str, dict[str, Any]]]] = defaultdict(list)
     rejects: Counter[str] = Counter()
     reject_examples: dict[str, list[dict[str, str]]] = defaultdict(list)
 
@@ -371,13 +371,6 @@ def filter_and_split(
             input_key, label_key = dedup_keys
         else:
             input_key = label_key = normalize_text(request_text)
-        if input_key and input_key in seen_conversations:
-            conflict_reason = (
-                "duplicate" if seen_conversations[input_key] == label_key else "label_conflict"
-            )
-            reject(rec, conflict_reason)
-            continue
-
         ok, reason, norm = validate_record(
             rec,
             schema=schema,
@@ -388,9 +381,16 @@ def filter_and_split(
             reject(rec, reason.split(":")[0])
             continue
 
-        if input_key:
-            seen_conversations[input_key] = label_key
-        kept.append(norm)
+        conversations[input_key].append((label_key, norm))
+
+    for candidates in conversations.values():
+        if len({label for label, _ in candidates}) > 1:
+            for _, record in candidates:
+                reject(record, "label_conflict")
+            continue
+        kept.append(candidates[0][1])
+        for _, record in candidates[1:]:
+            reject(record, "duplicate")
 
     if not kept:
         raise RuntimeError(f"All {len(inputs)} records were rejected: {dict(rejects)}")

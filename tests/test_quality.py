@@ -201,11 +201,13 @@ def test_filter_and_split_rejects_conflicting_labels_separately_from_duplicates(
     proj = _make_project(tmp_path, monkeypatch, [rec_a, rec_dup, rec_conflict, *filler])
     summary = filter_and_split(proj, seed=1)
 
-    assert summary["rejects"].get("duplicate") == 1
-    assert summary["rejects"].get("label_conflict") == 1
-    assert summary["reject_examples"]["duplicate"][0]["id"] == "dup"
-    assert summary["reject_examples"]["label_conflict"][0]["id"] == "conf"
-    assert summary["kept"] == 7
+    assert summary["rejects"] == {"label_conflict": 3}
+    assert summary["kept"] == len(filler)
+    raw = proj.data_dir / "raw.jsonl"
+    raw.write_text("\n".join(reversed(raw.read_text().splitlines())) + "\n")
+    reversed_summary = filter_and_split(proj, seed=1)
+    assert reversed_summary["rejects"] == summary["rejects"]
+    assert reversed_summary["kept"] == len(filler)
 
 
 def test_filter_and_split_blocks_conflicts_and_writes_reports(tmp_path: Path, monkeypatch):
