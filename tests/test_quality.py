@@ -9,6 +9,7 @@ import pytest
 from core.config import ProjectConfig
 from core.quality.leakage import LeakageFirewall
 from core.quality.split import build_groups, filter_and_split, stratified_split
+from core.quality.validate import validate_record
 
 
 def test_firewall_blocks_heldout_family_ids_and_user_text(tmp_path: Path):
@@ -79,9 +80,54 @@ def test_split_errors_are_actionable():
     with pytest.raises(ValueError, match="unusable"):
         stratified_split(one_group, valid_ratio=0.5, seed=1)
 
+    # Small category with one linked group: valid cannot be populated without
+    # emptying train, so the split must fail before anything is written.
+    tiny_linked = [{"id": f"t{i}", "category": "c", "family_id": "fam"} for i in range(3)]
+    with pytest.raises(ValueError, match="unusable"):
+        stratified_split(tiny_linked, valid_ratio=0.15, seed=1)
+
+
+def test_stratified_split_moves_whole_group_to_keep_valid_nonempty():
+    # Three singleton categories of two records each: every category is below the
+    # size threshold, so the ratio loop alone yields an empty valid split. The
+    # split must still move whole groups so validation is never empty.
+    rows = [
+        {"id": f"{cat}{i}", "category": cat}
+        for cat in ("a", "b", "c")
+        for i in range(2)
+    ]
+    train, valid = stratified_split(rows, valid_ratio=0.15, seed=1)
+    assert valid, "valid split must never be empty when records remain"
+    assert train
+    assert len(train) + len(valid) == len(rows)
+    valid_ids = {r["id"] for r in valid}
+    assert len(valid_ids) == len(valid)  # groups move whole, never partially
+
 
 def _assistant(content: str) -> dict:
     return {"role": "assistant", "content": content}
+
+
+def test_validate_record_rejects_malformed_turns_without_crashing():
+    good_user = {"role": "user", "content": "hi there"}
+
+    cases = [
+        # A non-dict turn must be rejected, not raise AttributeError.
+        ({"id": "m1", "messages": ["not-a-dict", _assistant("{}")]}, "invalid_message"),
+        ({"id": "m2", "messages": [{"role": "wizard", "content": "hi"}, _assistant("{}")]}, "invalid_role"),
+        ({"id": "m3", "messages": [{"role": "user", "content": "   "}, _assistant("{}")]}, "empty_message_content"),
+        ({"id": "m4", "messages": [good_user, {"role": "assistant", "content": ""}]}, "empty_assistant_content"),
+    ]
+    for record, expected_reason in cases:
+        ok, reason, norm = validate_record(record, require_json=False)
+        assert ok is False, record
+        assert reason == expected_reason, record
+        assert norm is None
+
+    ok, reason, norm = validate_record(
+        {"id": "m5", "messages": [good_user, _assistant("plain reply")]}, require_json=False
+    )
+    assert ok is True and reason == "ok" and norm is not None
 
 
 def _json_assistant(payload: dict) -> dict:
@@ -97,6 +143,69 @@ def _record(rid: str, cat: str, text: str, **extra) -> dict:
             _json_assistant({"act": "chat", "intent": "answer", "reply": text}),
         ]
     return rec
+
+
+def _make_project(tmp_path: Path, monkeypatch, raw: list[dict], *, eval_cases: list[dict] | None = None) -> ProjectConfig:
+    """Minimal project fixture: one heldout-capable eval file plus raw.jsonl on disk."""
+    import core.config as config_mod
+
+    monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path)
+    proj_root = tmp_path / "projects" / "mini"
+    (proj_root / "evals").mkdir(parents=True, exist_ok=True)
+    (proj_root / "evals" / "cases.json").write_text(
+        json.dumps({"cases": eval_cases or []}), encoding="utf-8"
+    )
+    data_dir = tmp_path / "artifacts" / "mini" / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with (data_dir / "raw.jsonl").open("w", encoding="utf-8") as fh:
+        for rec in raw:
+            fh.write(json.dumps(rec) + "\n")
+    return ProjectConfig(
+        name="mini",
+        root=proj_root,
+        raw={},
+        dataset={"require_json": True, "valid_ratio": 0.25},
+        eval_cfg={"leakage_paths": ["evals/*.json"], "leakage_jaccard_threshold": 0.8},
+    )
+
+
+def test_filter_and_split_leak_checks_actual_user_messages_not_just_user_text(tmp_path: Path, monkeypatch):
+    heldout = [{"id": "heldout-1", "family_id": "fam-secret", "turns": [{"text": "do the secret thing"}]}]
+    sneaky = _record("sneaky", "a", "a harmless sounding question")
+    sneaky["messages"] = [
+        {"role": "user", "content": "a harmless sounding question"},
+        {"role": "user", "content": "do the secret thing"},
+        _json_assistant({"act": "chat", "intent": "answer", "reply": "ok"}),
+    ]
+    filler = [_record(f"f{i}", "b", f"filler question number {i}") for i in range(6)]
+    proj = _make_project(tmp_path, monkeypatch, [sneaky, *filler], eval_cases=heldout)
+    summary = filter_and_split(proj, seed=1)
+
+    assert summary["rejects"].get("eval_leakage") == 1
+    assert summary["reject_examples"]["eval_leakage"][0]["id"] == "sneaky"
+    assert summary["kept"] == 6
+
+
+def test_filter_and_split_rejects_conflicting_labels_separately_from_duplicates(tmp_path: Path, monkeypatch):
+    conv = [
+        {"role": "system", "content": "router"},
+        {"role": "user", "content": "what is the archive label"},
+    ]
+    rec_a = {"id": "a", "category": "a", "messages": [*conv, _json_assistant({"act": "chat", "intent": "answer", "reply": "first"})]}
+    # Same conversation, same label with different JSON key order: a true duplicate.
+    rec_dup = {"id": "dup", "category": "a", "messages": [*conv, _assistant('{"intent":"answer","reply":"first","act":"chat"}')]
+    }
+    # Same conversation, different label: a label conflict, not a duplicate.
+    rec_conflict = {"id": "conf", "category": "a", "messages": [*conv, _json_assistant({"act": "chat", "intent": "answer", "reply": "second"})]}
+    filler = [_record(f"f{i}", "b", f"filler question number {i}") for i in range(6)]
+    proj = _make_project(tmp_path, monkeypatch, [rec_a, rec_dup, rec_conflict, *filler])
+    summary = filter_and_split(proj, seed=1)
+
+    assert summary["rejects"].get("duplicate") == 1
+    assert summary["rejects"].get("label_conflict") == 1
+    assert summary["reject_examples"]["duplicate"][0]["id"] == "dup"
+    assert summary["reject_examples"]["label_conflict"][0]["id"] == "conf"
+    assert summary["kept"] == 7
 
 
 def test_filter_and_split_blocks_conflicts_and_writes_reports(tmp_path: Path, monkeypatch):

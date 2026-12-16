@@ -13,6 +13,8 @@ from core.config import ProjectConfig
 
 FENCE_RE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
 
+ALLOWED_MESSAGE_ROLES: frozenset[str] = frozenset({"system", "user", "assistant"})
+
 
 def extract_json_object(raw: str) -> tuple[dict[str, Any] | None, str | None]:
     """Strip markdown fences and parse a single strict JSON object."""
@@ -53,12 +55,22 @@ def validate_record(
     messages = record.get("messages")
     if not isinstance(messages, list) or len(messages) < 2:
         return False, "missing_messages", None
+    # Structural pass: every turn must be a dict with a known role and nonempty
+    # string content, so malformed records are rejected instead of crashing.
+    for msg in messages:
+        if not isinstance(msg, dict):
+            return False, "invalid_message", None
+        if msg.get("role") not in ALLOWED_MESSAGE_ROLES:
+            return False, "invalid_role", None
+        content = msg.get("content")
+        if not isinstance(content, str) or not content.strip():
+            if msg is messages[-1]:
+                return False, "empty_assistant_content", None
+            return False, "empty_message_content", None
     assistant_msg = messages[-1]
     if assistant_msg.get("role") != "assistant":
         return False, "last_message_not_assistant", None
-    raw_content = str(assistant_msg.get("content", "")).strip()
-    if not raw_content:
-        return False, "empty_assistant_content", None
+    raw_content = str(assistant_msg["content"]).strip()
 
     parsed: dict[str, Any] | None = None
     if require_json:

@@ -23,12 +23,52 @@ def _request_text(record: dict[str, Any]) -> str:
     user_text = record.get("user_text")
     if isinstance(user_text, str) and user_text.strip():
         return user_text
+    texts = _user_message_texts(record)
+    return texts[-1] if texts else ""
+
+
+def _user_message_texts(record: dict[str, Any]) -> list[str]:
+    """All user-role message contents in order; tolerates malformed message shapes."""
+    texts: list[str] = []
     messages = record.get("messages")
     if isinstance(messages, list):
-        for msg in reversed(messages):
+        for msg in messages:
             if isinstance(msg, dict) and msg.get("role") == "user" and isinstance(msg.get("content"), str):
-                return msg["content"]
-    return ""
+                texts.append(msg["content"])
+    return texts
+
+
+def _canonical_text(text: str) -> str:
+    """Normalize JSON key order so semantically identical JSON collides across records."""
+    stripped = text.strip()
+    if stripped[:1] in ("{", "["):
+        try:
+            parsed = json.loads(stripped)
+        except json.JSONDecodeError:
+            return stripped
+        return json.dumps(parsed, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return stripped
+
+
+def conversation_dedup_keys(record: dict[str, Any]) -> tuple[str, str] | None:
+    """(normalized conversation input, normalized assistant label) for duplicate vs
+    label-conflict detection. The input covers every message except the final assistant
+    reply, with JSON content canonicalized by key order. Returns None when the record
+    carries no usable conversation."""
+    messages = record.get("messages")
+    if not isinstance(messages, list) or not messages:
+        return None
+    input_parts = [
+        f"{msg.get('role', '')}:{_canonical_text(str(msg.get('content', '')))}"
+        for msg in messages[:-1]
+        if isinstance(msg, dict)
+    ]
+    input_key = "\n".join(part for part in input_parts if part.strip(":"))
+    last = messages[-1]
+    label_key = _canonical_text(str(last.get("content", ""))) if isinstance(last, dict) else ""
+    if not input_key and not label_key:
+        return None
+    return input_key, label_key
 
 
 def record_group_keys(record: dict[str, Any]) -> list[tuple[str, str]]:
@@ -81,7 +121,7 @@ def assert_split_integrity(
     for rec in valid:
         overlap = train_keys.intersection(record_group_keys(rec))
         if overlap:
-            sample = sorted(overlap)[0]
+            sample = min(overlap)
             raise ValueError(
                 f"Split integrity violated: group key {sample!r} appears in both train and valid. "
                 "Rebuild splits from a clean candidate set so linked groups stay whole."
@@ -127,6 +167,22 @@ def stratified_split(
                 valid_count += len(group)
             else:
                 train.extend(group)
+
+    if records and not valid and train:
+        # Every category was too small for a valid target; move whole groups from
+        # train so the validation split is never empty. Groups stay indivisible.
+        train_groups = build_groups(train)
+        smallest = min(train_groups, key=len)
+        if len(smallest) == len(train):
+            raise ValueError(
+                "Split unusable: the records form a single linked group, so no whole group "
+                "can move to valid without emptying train. Break the linkage "
+                "(scenario_id/family_id/source_id/conversation_id/shared user_text) or "
+                "supply more independent records."
+            )
+        moved = {id(train[i]) for i in smallest}
+        valid = [rec for rec in train if id(rec) in moved]
+        train = [rec for rec in train if id(rec) not in moved]
 
     if records and not train:
         raise ValueError(
@@ -198,10 +254,12 @@ def _write_dataset_html(path: Path, project: ProjectConfig, summary: dict[str, A
         '<html lang="en"><head><meta charset="utf-8">',
         f"<title>Dataset quality: {e(project.name)}</title></head><body>",
         f"<h1>Dataset quality report: {e(project.name)}</h1>",
-        "<p>"
-        f"seed={e(str(summary['seed']))} in={e(str(summary['total_in']))} "
-        f"kept={e(str(summary['kept']))} train={e(str(summary['train']))} "
-        f"valid={e(str(summary['valid']))}</p>",
+        (
+            "<p>"
+            f"seed={e(str(summary['seed']))} in={e(str(summary['total_in']))} "
+            f"kept={e(str(summary['kept']))} train={e(str(summary['train']))} "
+            f"valid={e(str(summary['valid']))}</p>"
+        ),
         "<h2>Categories</h2>",
         table(["category", "count"], [[k, str(v)] for k, v in sorted(summary["categories"].items())]),
         "<h2>Diversity</h2>",
@@ -281,7 +339,7 @@ def filter_and_split(
     )
 
     kept: list[dict[str, Any]] = []
-    seen_requests: set[str] = set()
+    seen_conversations: dict[str, str] = {}  # normalized conversation input -> label
     rejects: Counter[str] = Counter()
     reject_examples: dict[str, list[dict[str, str]]] = defaultdict(list)
 
@@ -299,14 +357,25 @@ def filter_and_split(
             reject(rec, "heldout_family")
             continue
 
-        leaked, _ = firewall.check(request_text)
-        if leaked:
+        # Check every user-facing surface: a benign user_text must not smuggle a
+        # held-out prompt hidden in the actual user messages.
+        user_texts = [*_user_message_texts(rec)]
+        if isinstance(rec.get("user_text"), str):
+            user_texts.append(rec["user_text"])
+        if any(firewall.check(text)[0] for text in user_texts):
             reject(rec, "eval_leakage")
             continue
 
-        dedup_key = normalize_text(request_text)
-        if dedup_key and dedup_key in seen_requests:
-            reject(rec, "duplicate")
+        dedup_keys = conversation_dedup_keys(rec)
+        if dedup_keys is not None:
+            input_key, label_key = dedup_keys
+        else:
+            input_key = label_key = normalize_text(request_text)
+        if input_key and input_key in seen_conversations:
+            conflict_reason = (
+                "duplicate" if seen_conversations[input_key] == label_key else "label_conflict"
+            )
+            reject(rec, conflict_reason)
             continue
 
         ok, reason, norm = validate_record(
@@ -319,8 +388,8 @@ def filter_and_split(
             reject(rec, reason.split(":")[0])
             continue
 
-        if dedup_key:
-            seen_requests.add(dedup_key)
+        if input_key:
+            seen_conversations[input_key] = label_key
         kept.append(norm)
 
     if not kept:
