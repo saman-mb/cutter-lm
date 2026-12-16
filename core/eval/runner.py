@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shlex
 import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from core.config import ProjectConfig
-from core.eval.server import serve_mlx_model
 from core.registry.ledger import append_run, write_leaderboard
 
 
@@ -26,46 +27,47 @@ def _extract_metrics(stdout: str, patterns: dict[str, str]) -> dict[str, Any]:
     return metrics
 
 
-def run_eval(project: ProjectConfig, run_id: str) -> dict[str, Any]:
-    """Serve a fused run via `mlx_lm.server`, execute project eval_cmd, and log to registry."""
+def run_eval(
+    project: ProjectConfig,
+    run_id: str,
+    *,
+    gateway_model: str | None = None,
+    cases: Path | None = None,
+) -> dict[str, Any]:
+    """Score a model explicitly registered with the gateway; never guess a deployment."""
     run_dir = project.resolve_run_dir(run_id)
     meta = json.loads((run_dir / "run.json").read_text())
-    fused_dir = Path(meta.get("fused_model_dir", ""))
-    if not fused_dir.exists():
-        raise FileNotFoundError(
-            f"Fused model not found for run '{meta['run_id']}'. Run `make fuse PROJECT={project.name} RUN={run_id}` first."
-        )
-
-    cmd_template = project.eval_cfg.get("command")
-    if not cmd_template:
-        raise ValueError(f"No eval.command configured in {project.root / 'project.yaml'}")
-    cwd = project.resolve_path(project.eval_cfg.get("cwd", "."))
-
-    model_alias = meta.get("model_alias")
-    model_spec = project.models.get(model_alias, {}) if model_alias else {}
-    chat_template_args = (
-        meta.get("chat_template_args")
-        or model_spec.get("chat_template_args")
-        or project.eval_cfg.get("chat_template_args")
+    model = (
+        gateway_model
+        or os.environ.get("CUTTER_GATEWAY_MODEL")
+        or project.eval_cfg.get("gateway_model")
     )
-
-    with serve_mlx_model(fused_dir, chat_template_args=chat_template_args) as (base_url, _port):
-        formatted = cmd_template.format(
-            base_url=base_url,
-            model=str(fused_dir),
-            model_path=str(fused_dir),
-            run_dir=str(run_dir),
-            project_root=str(project.root),
-        )
-        print(f"[eval] running: {formatted} (cwd={cwd})")
-        proc = subprocess.run(
-            formatted,
-            shell=True,
-            check=False,
-            cwd=cwd,
-            capture_output=True,
-            text=True,
-        )
+    if not model:
+        raise ValueError("Register the export with the gateway and pass --gateway-model")
+    if not meta.get("fused_model_dir") or not Path(meta["fused_model_dir"]).is_dir():
+        raise FileNotFoundError("Export this run before evaluation")
+    fused_dir = Path(meta["fused_model_dir"])
+    template = project.eval_cfg.get("command")
+    if not template:
+        raise ValueError(f"No eval.command configured in {project.root / 'project.yaml'}")
+    values = {
+        "base_url": os.environ.get("CUTTER_GATEWAY_URL", "http://localhost:4000/v1"),
+        "model": model,
+        "model_path": str(fused_dir),
+        "run_dir": str(run_dir),
+        "project_root": str(project.root),
+    }
+    formatted = template.format(**{k: shlex.quote(v) for k, v in values.items()})
+    if cases:
+        formatted += " --cases " + shlex.quote(str(cases))
+    proc = subprocess.run(
+        formatted,
+        shell=True,
+        check=False,
+        cwd=project.resolve_path(project.eval_cfg.get("cwd", ".")),
+        capture_output=True,
+        text=True,
+    )
 
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
     (run_dir / "eval.log").write_text(combined, encoding="utf-8")
