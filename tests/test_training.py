@@ -130,6 +130,18 @@ def _only_run_json(project: ProjectConfig) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def test_colored_mlx_telemetry(tmp_path):
+    from core.registry.dashboard import _parse_train_log
+
+    line = "  \x1b[38;5;244m40\x1b[0m  \x1b[1;35mval\x1b[0m  \x1b[1m0.864\x1b[0m  0.07s"
+    telemetry = runner_mod.TrainLogTelemetry()
+    telemetry.feed(line)
+    assert telemetry.val_history[0]["val_loss"] == 0.864
+    log = tmp_path / "train.log"
+    log.write_text(line)
+    assert _parse_train_log(log)["val"] == [{"step": 40, "loss": 0.864}]
+
+
 def test_train_log_telemetry_parses_val_train_save_and_peak_lines():
     t = runner_mod.TrainLogTelemetry(total_iters=100)
     for i, line in enumerate(_LOG_LINES):

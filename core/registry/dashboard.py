@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from core.config import ProjectConfig
+from core.train.runner import strip_log_colors
 
 TEMPLATE_PATH = Path(__file__).resolve().parent / "dashboard.html"
 
@@ -61,7 +62,7 @@ def _parse_eval_suites(eval_log: Path) -> tuple[dict[str, dict[str, int]], list[
 def _parse_train_log(train_log: Path) -> dict[str, list[dict[str, float]]]:
     if not train_log.exists():
         return {"train": [], "val": []}
-    txt = train_log.read_text(encoding="utf-8", errors="ignore")
+    txt = strip_log_colors(train_log.read_text(encoding="utf-8", errors="ignore"))
     train_pts = [
         {"step": int(m.group(1)), "loss": float(m.group(2)), "tok_s": int(m.group(3))}
         for m in _TRAIN_RE.finditer(txt)

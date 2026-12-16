@@ -207,6 +207,10 @@ def select_best_checkpoint(
     return {"iteration": iteration, "checkpoint": name, "val_loss": loss}
 
 
+def strip_log_colors(text: str) -> str:
+    return re.sub(r"\x1b\[[0-9;]*m", "", text)
+
+
 class TrainLogTelemetry:
     """Incremental parser for mlx_lm.lora training output.
 
@@ -231,6 +235,7 @@ class TrainLogTelemetry:
 
     def feed(self, line: str, *, timestamp: float | None = None) -> None:
         ts = time.time() if timestamp is None else timestamp
+        line = strip_log_colors(line)
         m = _PEAK_MEMORY_RE.search(line)
         if m:
             self.peak_memory_gb = float(m.group(1))
