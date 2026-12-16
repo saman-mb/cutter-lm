@@ -15,6 +15,8 @@ from core.recipes import (
     validate_recipe,
 )
 
+SCORER_RELATIVE_PATH = "../example/evals/score_cases.py"
+
 RECIPE_NAMES = [
     "email-classifier",
     "receipt-parser",
@@ -208,6 +210,41 @@ def test_shared_scenario_builder_validates_categories(projects):
             weights={"spam": 1},
             categories=["not-a-category"],
         )
+
+
+def test_every_recipe_eval_command_uses_real_scorer_without_raw_urls(projects):
+    """Each recipe wires a model-backed scorer, not an echo placeholder."""
+    for name, proj in projects.items():
+        command = str(proj.eval_cfg.get("command", ""))
+        assert command.strip(), f"{name}: eval.command is not configured"
+        assert not command.lstrip().startswith("echo"), f"{name}: eval.command is still an echo placeholder"
+        assert SCORER_RELATIVE_PATH in command, (
+            f"{name}: eval.command must run the example scorer via {SCORER_RELATIVE_PATH}"
+        )
+        assert "--cases {project_root}/evals/cases/heldout.json" in command, (
+            f"{name}: eval.command must score evals/cases/heldout.json"
+        )
+        assert "--schema {project_root}/schema/output.schema.json" in command, (
+            f"{name}: eval.command must validate against schema/output.schema.json"
+        )
+        # The runner supplies --base-url/--model at run time; the command itself
+        # must not hardcode any endpoint.
+        assert "http://" not in command and "https://" not in command, (
+            f"{name}: eval.command must not contain a raw URL"
+        )
+
+
+def test_every_recipe_scorer_path_resolves_to_shared_example_script(projects):
+    for name, proj in projects.items():
+        scorer = proj.root / SCORER_RELATIVE_PATH
+        assert scorer.resolve().is_file(), f"{name}: scorer not found at {SCORER_RELATIVE_PATH}"
+
+
+def test_every_recipe_teacher_is_explicit_local_qwen3_8b(projects):
+    for name, proj in projects.items():
+        teacher = proj.raw.get("teacher", {})
+        assert teacher.get("model") == "Qwen/Qwen3-8B", f"{name}: teacher model is not explicit Qwen/Qwen3-8B"
+        assert teacher.get("base_url") == "http://localhost:4000/v1", f"{name}: unexpected teacher base_url"
 
 
 def test_every_recipe_ships_readme_and_prompts(projects):

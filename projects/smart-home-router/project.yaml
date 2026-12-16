@@ -10,8 +10,8 @@ models:
     preset: lora_1.7b_bf16
 
 teacher:
-  base_url: http://127.0.0.1:1235/v1
-  model: auto
+  base_url: http://localhost:4000/v1
+  model: Qwen/Qwen3-8B
   temperature: 0.2
   max_tokens: 192
 
@@ -30,8 +30,13 @@ export:
 eval:
   cwd: .
   command: >-
-    echo 'wire up a model-backed scorer for {base_url} {model};
-    heldout cases live in evals/cases/heldout.json'
+    python3 {project_root}/../example/evals/score_cases.py
+    --base-url {base_url}
+    --model {model}
+    --system-prompt-file {project_root}/prompts/student_system.txt
+    --report-dir {run_dir}/eval-reports
+    --cases {project_root}/evals/cases/heldout.json
+    --schema {project_root}/schema/output.schema.json
   leakage_paths:
     - evals/cases/*.json
   leakage_jaccard_threshold: 0.8

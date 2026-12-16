@@ -41,7 +41,18 @@ from core.recipes import validate_recipe
 print(validate_recipe("smart-home-router"))
 ```
 
+## Evaluate
+
+`project.yaml` wires `eval` to the shared scorer at
+`../example/evals/score_cases.py`, which sends real requests to a served
+model, checks each `evals/cases/heldout.json` case against
+`schema/output.schema.json`, and prints parseable metrics:
+
+```bash
+cutter-lm eval --project smart-home-router --run latest
+```
+
 ## Status
 
 Untrained experimental recipe. No benchmark claims are made; scores only
-appear once a real eval run is wired up and recorded in `registry/`.
+appear after a real `cutter-lm eval` run is recorded in `registry/`.

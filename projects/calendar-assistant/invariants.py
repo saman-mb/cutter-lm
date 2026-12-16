@@ -28,13 +28,13 @@ def check_sample(record: dict[str, Any], parsed: dict[str, Any]) -> tuple[bool, 
         if not str(parsed.get("date", "")).strip():
             return False, "create_event_missing_date"
 
-    if intent in {"reschedule_event", "cancel_event"}:
-        if not str(parsed.get("title", "")).strip():
-            return False, f"{intent}_missing_title"
+    if intent in {"reschedule_event", "cancel_event"} and not str(parsed.get("title", "")).strip():
+        return False, f"{intent}_missing_title"
 
     attendees = parsed.get("attendees")
-    if attendees is not None:
-        if not isinstance(attendees, list) or not all(isinstance(a, str) and a.strip() for a in attendees):
-            return False, "attendees_must_be_nonempty_strings"
+    if attendees is not None and (
+        not isinstance(attendees, list) or not all(isinstance(a, str) and a.strip() for a in attendees)
+    ):
+        return False, "attendees_must_be_nonempty_strings"
 
     return True, "ok"

@@ -24,9 +24,8 @@ def check_sample(record: dict[str, Any], parsed: dict[str, Any]) -> tuple[bool, 
             return False, f"negative_total:{total}"
 
     date = parsed.get("date")
-    if date is not None:
-        if not isinstance(date, str) or len(date) != DATE_LEN:
-            return False, f"bad_date:{date!r}"
+    if date is not None and (not isinstance(date, str) or len(date) != DATE_LEN):
+        return False, f"bad_date:{date!r}"
 
     items = parsed.get("line_items")
     if items is not None:

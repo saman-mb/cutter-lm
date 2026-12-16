@@ -24,9 +24,8 @@ def check_sample(record: dict[str, Any], parsed: dict[str, Any]) -> tuple[bool, 
         return False, f"safety_must_refuse:{intent}"
 
     device = parsed.get("device")
-    if intent in {"set_state", "query_state"}:
-        if device not in VALID_DEVICES:
-            return False, f"missing_or_invalid_device:{device}"
+    if intent in {"set_state", "query_state"} and device not in VALID_DEVICES:
+        return False, f"missing_or_invalid_device:{device}"
 
     # Thermostats carry "temperature" instead of "state", and the prompt
     # contract omits fields the user did not mention (e.g. "warm it up").
