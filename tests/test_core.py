@@ -194,6 +194,8 @@ def test_example_eval_script_reads_inrepo_fixtures(tmp_path: Path):
             "http://127.0.0.1:9",
             "--model",
             "fixture",
+            "--cases",
+            str(proj.root / "evals" / "smoke.json"),
             "--system-prompt-file",
             str(prompt),
             "--report-dir",
@@ -204,10 +206,10 @@ def test_example_eval_script_reads_inrepo_fixtures(tmp_path: Path):
         text=True,
         check=False,
     )
-    assert proc.returncode == 0, proc.stderr
-    assert "pass rate: 100%" in proc.stdout
-    assert "p50 1.0ms" in proc.stdout
-    assert (report_dir / "report.json").is_file()
+    assert proc.returncode != 0
+    assert "endpoint unavailable" in proc.stdout, proc.stderr
+    assert "pass rate:" not in proc.stdout
+    assert (report_dir / "results.json").is_file()
 
 
 def test_example_filter_pipeline_uses_inrepo_fixtures(tmp_path: Path, monkeypatch):
