@@ -189,6 +189,8 @@ def test_prepare_package_model_stages_only_allowlisted_public_files(tmp_path, mo
     outside.write_bytes(b"do-not-ship")
     (fused_dir / "link.safetensors").symlink_to(outside)
     (fused_dir / "notes.log").write_text("raw log line")
+    (fused_dir / "private.json").write_text('{"customer": "private"}')
+    (fused_dir / "chat_template.jinja").write_text("{{ messages }}")
 
     monkeypatch.setattr(
         publish_mod, "_create_hf_api", lambda: pytest.fail("prepare_package must not touch HF")
@@ -198,6 +200,8 @@ def test_prepare_package_model_stages_only_allowlisted_public_files(tmp_path, mo
     names = sorted(p.relative_to(pkg).as_posix() for p in pkg.rglob("*") if p.is_file())
     assert "README.md" in names
     assert "config.json" in names and "model.safetensors" in names
+    assert "private.json" not in names
+    assert "chat_template.jinja" in names
     assert "tokenizer.json" in names and "manifest.json" in names
     assert "link.safetensors" not in names  # symlinks never followed
     assert "notes.log" not in names  # non-allowlisted suffix excluded

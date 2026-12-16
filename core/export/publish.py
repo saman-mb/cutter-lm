@@ -23,7 +23,11 @@ from core.registry.ledger import load_runs
 REPO_TYPES = ("model", "dataset", "space")
 
 # Explicit allowlists: only these suffixes may ever enter a publication package.
-MODEL_FILE_SUFFIXES = {".safetensors", ".json", ".npz", ".txt", ".model", ".gguf", ".bin", ".mnn"}
+MODEL_FILES = {
+    "config.json", "generation_config.json", "manifest.json", "chat_template.jinja",
+    "tokenizer.json", "tokenizer_config.json", "tokenizer.model", "special_tokens_map.json",
+    "merges.txt", "vocab.json", "added_tokens.json", "model.safetensors.index.json",
+}
 DATASET_FILE_SUFFIXES = {".jsonl", ".json", ".csv", ".md"}
 TEXT_FILE_SUFFIXES = {".md", ".html", ".json", ".jsonl", ".csv", ".txt", ".yaml", ".yml"}
 
@@ -441,7 +445,14 @@ def prepare_package(
 
     if kind == "model":
         fused_dir = _require_fused_dir(meta, run_id)
-        _stage_allowlisted(fused_dir, pkg, MODEL_FILE_SUFFIXES)
+        if fused_dir.is_symlink():
+            raise PublishPrivacyError("refusing symlinked export")
+        for src in fused_dir.iterdir():
+            if src.is_symlink() or not src.is_file():
+                continue
+            if (src.name in MODEL_FILES or src.name == "model.safetensors"
+                    or src.match("model-?????-of-?????.safetensors") or src.suffix == ".gguf"):
+                shutil.copy2(src, pkg / src.name)
 
         benchmark_src = run_dir / "eval-reports" / "benchmark.png"
         has_benchmark = (
@@ -529,6 +540,8 @@ def publish_package(
     if not repo_id or not repo_id.strip():
         raise ValueError("repo_id must be a non-empty Hugging Face repository id")
     local_dir = Path(local_dir)
+    if local_dir.is_symlink():
+        raise PublishPrivacyError("refusing symlinked package")
     if not local_dir.is_dir():
         raise FileNotFoundError(f"Package directory not found: {local_dir}")
     for path in local_dir.rglob("*"):
