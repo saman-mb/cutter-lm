@@ -5,7 +5,7 @@ schema_version: 1
 seed: 42
 
 teacher:
-  model: Qwen3-8B
+  model: Qwen/Qwen3-8B
   dtype: bf16
   revision: b968826d9c46dd6066d109eabc6255188de91218
   access: gateway
@@ -19,7 +19,7 @@ students:
     validation_only_improvement:
       allowed: true
       max_runs: 1
-      max_iters: 1000
+      max_additional_examples: 1000
   - alias: qwen3-1.7b
     base_model: Qwen/Qwen3-1.7B
     dtype: bf16

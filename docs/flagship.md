@@ -13,7 +13,7 @@ weights.
 
 | Role | Model | Revision | Precision | Training |
 | --- | --- | --- | --- | --- |
-| Teacher | Qwen3-8B | `b968826d9c46dd6066d109eabc6255188de91218` | BF16 | none (gateway only) |
+| Teacher | Qwen/Qwen3-8B | `b968826d9c46dd6066d109eabc6255188de91218` | BF16 | none (gateway only) |
 | Student | Qwen3-0.6B | `c1899de289a04d12100db370d81485cdf75e47ca` | BF16 | LoRA |
 | Student | Qwen3-1.7B | `70d244cc86ccca08cf5af4e1e306ecf908b1ad5e` | BF16 | LoRA |
 
@@ -38,9 +38,9 @@ is part of this protocol.
   kept isolated from generation, filtering, training, and tuning decisions; it
   is touched only for the final evaluation.
 - **0.6B validation-only improvement budget.** The Qwen3-0.6B student may run
-  exactly **one** improvement iteration capped at **1000** iterations, judged
-  on validation only. No further tuning loops are permitted. The Qwen3-1.7B
-  student gets no improvement runs.
+  exactly **one** improvement run drawing at most **1000 additional training
+  examples**, judged on validation only. No further tuning loops are permitted.
+  The Qwen3-1.7B student gets no improvement runs.
 
 ## Export freeze
 
@@ -57,8 +57,9 @@ Each accepted student run exports exactly two delivery formats:
    frozen accepted set is 4000 examples.
 3. Run the group-based split (15% validation) and carve out the isolated
    650-example heldout set.
-4. Train both BF16 LoRA students with seed 42. Apply the single ≤1000-iteration
-   validation-only improvement to the 0.6B student if, and only if, it is used.
+4. Train both BF16 LoRA students with seed 42. If used, apply the single
+   validation-only improvement to the 0.6B student, drawing at most 1000
+   additional training examples.
 5. Export MLX4 and GGUF Q4_K_M artifacts; record checksums via
    `core/manifests.py` manifests.
 6. Evaluate on the isolated heldout set exactly once per student.

@@ -34,7 +34,7 @@ def test_seed_is_frozen():
 
 def test_teacher_is_qwen3_8b_bf16_pinned_revision_via_gateway():
     teacher = load_preset("flagship")["teacher"]
-    assert teacher["model"] == "Qwen3-8B"
+    assert teacher["model"] == "Qwen/Qwen3-8B"
     assert teacher["dtype"] == "bf16"
     assert teacher["revision"] == TEACHER_REVISION
     assert _SHA.match(teacher["revision"])
@@ -54,12 +54,13 @@ def test_students_are_pinned_bf16_lora_qwen3_variants():
     assert students["qwen3-1.7b"]["revision"] == STUDENT_17B_REVISION
 
 
-def test_only_06b_gets_one_validation_only_improvement_run_capped_at_1000_iters():
+def test_only_06b_gets_one_validation_only_improvement_run_bounded_by_1000_additional_examples():
     students = _students(load_preset("flagship"))
     improvement = students["qwen3-0.6b"]["validation_only_improvement"]
     assert improvement["allowed"] is True
     assert improvement["max_runs"] == 1
-    assert improvement["max_iters"] == 1000
+    assert improvement["max_additional_examples"] == 1000
+    assert "max_iters" not in improvement
     assert students["qwen3-1.7b"]["validation_only_improvement"]["allowed"] is False
 
 
@@ -101,6 +102,7 @@ def test_flagship_doc_exists_and_pins_every_frozen_identity():
         "4000",
         "15%",
         "1000",
+        "additional training examples",
         "650",
         "MLX4",
         "Q4_K_M",
