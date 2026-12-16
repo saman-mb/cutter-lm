@@ -348,7 +348,7 @@ def _evaluate_model(alias: str, spec: dict[str, Any], hw: dict[str, Any]) -> dic
         estimated_gb = estimate_training_memory_gb(params_b)
         estimate_source = "heuristic" if estimated_gb is not None else "unknown"
 
-    backend, budget_gb, _ = _select_backend_and_memory(hw)
+    _backend, budget_gb, _ = _select_backend_and_memory(hw)
     if estimated_gb is None or budget_gb is None:
         fit = "unknown"
     elif estimated_gb <= budget_gb:

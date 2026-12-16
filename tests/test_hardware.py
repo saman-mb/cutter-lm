@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from core.config import ProjectConfig
 from core import hardware
+from core.config import ProjectConfig
 
 
 def _fake_inventory(**overrides):
@@ -40,7 +40,7 @@ def test_detect_hardware_returns_json_serializable_schema(monkeypatch):
     monkeypatch.setattr(
         hardware, "_detect_cuda_gpus", lambda: [{"name": "NVIDIA H100", "memory_gb": 80.0}]
     )
-    monkeypatch.setattr(hardware, "_detect_rocm_gpus", lambda: [])
+    monkeypatch.setattr(hardware, "_detect_rocm_gpus", list)
     monkeypatch.setattr(hardware, "_detect_distributed_env", lambda: {"world_size": 1, "num_nodes": 1, "master_addr": None})
 
     info = hardware.detect_hardware()
