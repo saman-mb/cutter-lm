@@ -23,6 +23,9 @@ from core.teacher.client import TeacherClient
 
 DEFAULT_SYSTEM_PROMPT_FILE = REPO_ROOT / "projects" / "example" / "prompts" / "student_system.txt"
 
+# Clients always talk to the LiteLLM gateway, never to a raw llama-server endpoint.
+DEFAULT_GATEWAY_URL = "http://localhost:4000/v1"
+
 BENCHMARK_PROMPTS = [
     "add 2 + 2",
     "how much protein is in 200g of chicken breast",
@@ -96,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
     infer = sub.add_parser("infer", help="send one prompt through the gateway")
     infer.add_argument("--prompt", required=True)
     infer.add_argument(
-        "--base-url", default=os.environ.get("GATEWAY_URL", "http://127.0.0.1:8080/v1")
+        "--base-url", default=os.environ.get("GATEWAY_URL", DEFAULT_GATEWAY_URL)
     )
     infer.add_argument("--model", default=os.environ.get("GATEWAY_MODEL", "auto"))
     infer.add_argument("--system-file", default=str(DEFAULT_SYSTEM_PROMPT_FILE))
@@ -107,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     bench.add_argument("--runs", type=int, default=len(BENCHMARK_PROMPTS))
     bench.add_argument("--prompt-file", default=None, help="one prompt per line; overrides --runs")
     bench.add_argument(
-        "--base-url", default=os.environ.get("GATEWAY_URL", "http://127.0.0.1:8080/v1")
+        "--base-url", default=os.environ.get("GATEWAY_URL", DEFAULT_GATEWAY_URL)
     )
     bench.add_argument("--model", default=os.environ.get("GATEWAY_MODEL", "auto"))
     bench.add_argument("--system-file", default=str(DEFAULT_SYSTEM_PROMPT_FILE))
