@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en" data-shared-template="cutter-nautical-v1">
 <head>
+<link rel="icon" href="data:,">
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>cutter-lm · Experiment Deck</title>
@@ -484,8 +485,8 @@ function renderTraining() {
   }
   const groups = [];
   withCurves.forEach(r => {
-    if (r.loss.train && r.loss.train.length) groups.push({ name: r.run_id + " (train)", color: runColor(r.run_id), pts: r.loss.train, faint: true });
-    if (r.loss.val && r.loss.val.length) groups.push({ name: r.run_id + " (val)", color: runColor(r.run_id), pts: r.loss.val, faint: false });
+    if (r.loss.train && r.loss.train.length) groups.push({ name: r.run_id + " (train)", color: runColor(r.run_id), pts: r.loss.train.map(p => ({x: p.step, y: p.loss})), faint: true });
+    if (r.loss.val && r.loss.val.length) groups.push({ name: r.run_id + " (val)", color: runColor(r.run_id), pts: r.loss.val.map(p => ({x: p.step, y: p.loss})), faint: false });
   });
   $("loss-legend").innerHTML = withCurves.map(r =>
     '<span><span class="swatch" style="background:' + runColor(r.run_id) + '"></span>' + esc(r.run_id) + "</span>"

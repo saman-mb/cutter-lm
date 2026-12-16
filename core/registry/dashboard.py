@@ -187,7 +187,7 @@ def collect_project_runs(project: ProjectConfig) -> list[dict[str, Any]]:
         if manifest_path.exists():
             try:
                 man = json.loads(manifest_path.read_text(encoding="utf-8"))
-                size_mb = man.get("total_size_mb")
+                size_mb = man.get("total_mb", man.get("total_size_mb"))
             except (json.JSONDecodeError, OSError):
                 size_mb = None
 

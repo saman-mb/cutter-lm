@@ -43,7 +43,7 @@ def _write_legacy_run(runs_dir: Path, run_id: str = "run-001") -> Path:
         encoding="utf-8",
     )
     (run_dir / "fused-4bit" / "manifest.json").write_text(
-        json.dumps({"total_size_mb": 412.5}), encoding="utf-8"
+        json.dumps({"total_mb": 412.5}), encoding="utf-8"
     )
     (run_dir / "eval.log").write_text(
         "case_001 arithmetic PASS 4/4 fields valid\n"
