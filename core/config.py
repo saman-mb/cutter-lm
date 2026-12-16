@@ -64,9 +64,10 @@ class ProjectConfig:
 
     def _is_latest_eligible(self, run_dir: Path, passed_ids: set[str]) -> bool:
         """A run is eligible for 'latest' when it is complete, not a dry/failed
-        attempt, compatible with this project, and marked successful either by
-        run.json status or by a passed ledger entry (historical runs predate
-        status fields)."""
+        attempt, compatible with this project, and marked successful. Only
+        runs whose run.json carries no ``status`` field (historical runs
+        predating status fields) fall back to a passed ledger entry; any
+        other status — including 'running' — is judged solely by run.json."""
         meta_path = run_dir / "run.json"
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -81,7 +82,10 @@ class ProjectConfig:
         outputs = meta.get("outputs") or []
         if any(not (run_dir / rel).exists() for rel in outputs):
             return False
-        return meta.get("status") == "success" or run_dir.name in passed_ids
+        status = meta.get("status")
+        if status is None:
+            return run_dir.name in passed_ids
+        return status == "success"
 
     def _resolve_latest_run_dir(self) -> Path:
         if not self.runs_dir.exists():

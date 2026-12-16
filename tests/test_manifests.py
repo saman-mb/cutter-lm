@@ -186,6 +186,31 @@ def test_verify_manifest_detects_tampered_file_missing_file_and_bad_manifest(tmp
     assert verify_manifest(tmp_path / "missing.json") is False
 
 
+def test_verify_manifest_rejects_malformed_doc_and_entry_types(tmp_path: Path):
+    _write(tmp_path / "a.txt", "one")
+    path = write_manifest(tmp_path / "m.json", kind="run", metadata={}, files=["a.txt"], base_dir=tmp_path)
+
+    # Non-dict top-level document.
+    path.write_text("[1, 2, 3]", encoding="utf-8")
+    assert verify_manifest(path) is False
+    path.write_text('"just a string"', encoding="utf-8")
+    assert verify_manifest(path) is False
+
+    # Non-dict entries under files.
+    path.write_text(
+        json.dumps(
+            {
+                "kind": "run",
+                "schema_version": MANIFEST_SCHEMA_VERSION,
+                "metadata": {},
+                "files": {"a.txt": "not-an-entry"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert verify_manifest(path) is False
+
+
 def test_verify_manifest_rejects_wrong_schema_version(tmp_path: Path):
     _write(tmp_path / "a.txt", "one")
     path = write_manifest(tmp_path / "m.json", kind="run", metadata={}, files=["a.txt"], base_dir=tmp_path)
@@ -218,7 +243,67 @@ def test_stage_runs_then_skips_on_matching_inputs_and_intact_outputs(tmp_path: P
     assert state["stages"]["prepare"]["duration_seconds"] >= 0.0
     assert state["stages"]["prepare"]["started_at"]
     assert state["stages"]["prepare"]["finished_at"]
-    assert state["stages"]["prepare"]["inputs"]["input.jsonl"] == sha256_file(inp)
+    assert state["stages"]["prepare"]["inputs"][str(inp)] == sha256_file(inp)
+
+
+def test_stage_input_fingerprints_keyed_by_full_path_so_basenames_cannot_collide(tmp_path: Path):
+    run_dir = tmp_path / "run"
+    inp_a = _write(tmp_path / "a" / "input.jsonl", "same")
+    inp_b = _write(tmp_path / "b" / "input.jsonl", "same")
+    out = run_dir / "out.txt"
+    assert inp_a.name == inp_b.name
+
+    with stage(run_dir, "s", inputs=[inp_a], outputs=[out]) as should_run:
+        assert should_run is True
+        out.write_text("v1")
+
+    # Same basename and same content, different directory: the fingerprint
+    # key changes, so the stage must rerun rather than skip on the old state.
+    with stage(run_dir, "s", inputs=[inp_b], outputs=[out]) as should_run:
+        assert should_run is True
+        out.write_text("v2")
+
+    state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
+    assert str(inp_b) in state["stages"]["s"]["inputs"]
+    assert str(inp_a) not in state["stages"]["s"]["inputs"]
+
+
+def test_stage_preserves_nested_relative_output_paths(tmp_path: Path):
+    run_dir = tmp_path / "run"
+    inp = _write(tmp_path / "input.jsonl", "v1")
+    out = run_dir / "adapters" / "model.npz"
+
+    with stage(run_dir, "s", inputs=[inp], outputs=[out]) as should_run:
+        assert should_run is True
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("v1")
+
+    with stage(run_dir, "s", inputs=[inp], outputs=[out]) as should_run:
+        assert should_run is False
+
+    state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
+    assert "adapters/model.npz" in state["stages"]["s"]["outputs"]
+
+
+def test_stage_reruns_when_requested_output_set_differs_from_recorded(tmp_path: Path):
+    run_dir = tmp_path / "run"
+    inp = _write(tmp_path / "input.jsonl", "v1")
+    out_a = run_dir / "a.txt"
+    out_b = run_dir / "b.txt"
+
+    with stage(run_dir, "s", inputs=[inp], outputs=[out_a, out_b]) as should_run:
+        assert should_run is True
+        out_a.write_text("a")
+        out_b.write_text("b")
+
+    # Identical inputs and both prior outputs intact, but only a subset is
+    # requested now: the recorded outputs do not describe this request.
+    with stage(run_dir, "s", inputs=[inp], outputs=[out_a]) as should_run:
+        assert should_run is True
+        out_a.write_text("a")
+
+    state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
+    assert sorted(state["stages"]["s"]["outputs"]) == ["a.txt"]
 
 
 def test_stage_reruns_when_input_changes(tmp_path: Path):
@@ -260,10 +345,9 @@ def test_stage_marks_failure_on_exception_and_reraises(tmp_path: Path):
     inp = _write(tmp_path / "input.jsonl", "v1")
     out = run_dir / "out.txt"
 
-    with pytest.raises(RuntimeError, match="boom"):
-        with stage(run_dir, "s", inputs=[inp], outputs=[out]) as should_run:
-            assert should_run is True
-            raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="boom"), stage(run_dir, "s", inputs=[inp], outputs=[out]) as should_run:
+        assert should_run is True
+        raise RuntimeError("boom")
 
     state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
     assert state["stages"]["s"]["status"] == "failed"
@@ -277,18 +361,39 @@ def test_stage_marks_failure_on_exception_and_reraises(tmp_path: Path):
     assert state["stages"]["s"]["status"] == "success"
 
 
-def test_stage_marks_failure_when_output_not_produced(tmp_path: Path):
+def test_stage_marks_failure_and_raises_when_output_not_produced(tmp_path: Path):
     run_dir = tmp_path / "run"
     inp = _write(tmp_path / "input.jsonl", "v1")
     out = run_dir / "out.txt"
 
-    with stage(run_dir, "s", inputs=[inp], outputs=[out]) as should_run:
+    with pytest.raises(FileNotFoundError, match="out.txt"), stage(
+        run_dir, "s", inputs=[inp], outputs=[out]
+    ) as should_run:
         assert should_run is True
         # forgot to write the output
 
     state = json.loads((run_dir / "state.json").read_text(encoding="utf-8"))
     assert state["stages"]["s"]["status"] == "failed"
     assert "missing" in state["stages"]["s"]["error"].lower()
+
+
+def test_resolve_latest_never_falls_back_to_ledger_for_non_success_status(monkeypatch, tmp_path: Path):
+    proj = _make_project(monkeypatch, tmp_path)
+    # A run explicitly marked 'running' must never be resolved as 'latest'
+    # even if the ledger carries a passed entry for its id.
+    _mk_run(proj, "20230101-running", {"status": "running"}, mtime=1_700_000_000.0)
+    _mk_ledger(tmp_path, {"run_id": "20230101-running", "project": proj.name, "model_alias": "m", "passed": True})
+    with pytest.raises(FileNotFoundError):
+        proj.resolve_run_dir("latest")
+
+    # Same for any other non-success status: only absent status uses the ledger.
+    _mk_run(proj, "20230102-queued", {"status": "queued"}, mtime=1_700_000_001.0)
+    _mk_ledger(
+        tmp_path,
+        {"run_id": "20230102-queued", "project": proj.name, "model_alias": "m", "passed": True},
+    )
+    with pytest.raises(FileNotFoundError):
+        proj.resolve_run_dir("latest")
 
 
 def test_stage_keeps_state_for_other_stages(tmp_path: Path):

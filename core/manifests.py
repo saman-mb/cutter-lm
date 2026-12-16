@@ -14,9 +14,11 @@ Public API:
         matches its recorded sha256.
     stage(run_dir, name, inputs, outputs)
         Context manager yielding ``should_run: bool``. A stage is skipped only
-        when the previous run succeeded with identical input fingerprints and
-        all outputs are intact. Exceptions and missing outputs are recorded as
-        failures in ``<run_dir>/state.json``.
+        when the previous run succeeded with identical input fingerprints
+        (keyed by full input path) and the recorded output set exactly matches
+        the requested outputs, all intact. Exceptions and missing outputs are
+        recorded as failures in ``<run_dir>/state.json``; missing outputs also
+        raise ``FileNotFoundError``.
 """
 
 from __future__ import annotations
@@ -25,10 +27,11 @@ import hashlib
 import json
 import os
 import tempfile
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 MANIFEST_SCHEMA_VERSION = 1
 MANIFEST_KINDS = ("dataset", "run", "evaluation", "export")
@@ -130,10 +133,13 @@ def write_manifest(
 
 def verify_manifest(path: str | Path) -> bool:
     """Return True iff the manifest at ``path`` is valid and every documented
-    file is present with a matching sha256. Never raises."""
+    file is present with a matching sha256. Never raises, including for
+    malformed JSON documents or entries of the wrong type."""
     manifest_path = Path(path)
     try:
         doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(doc, dict):
+            return False
         if doc.get("schema_version") != MANIFEST_SCHEMA_VERSION:
             return False
         if doc.get("kind") not in MANIFEST_KINDS:
@@ -143,6 +149,8 @@ def verify_manifest(path: str | Path) -> bool:
             return False
         root = manifest_path.parent
         for rel_name, entry in files.items():
+            if not isinstance(entry, dict):
+                return False
             src = root / rel_name
             if not src.is_file():
                 return False
@@ -161,12 +169,31 @@ def verify_manifest(path: str | Path) -> bool:
 
 
 def _input_fingerprint(inputs: list[str | Path]) -> dict[str, str]:
-    return {Path(p).name: sha256_file(p) for p in inputs}
+    # Keyed by full input path so two different directories sharing a
+    # basename cannot collide in a stage's recorded fingerprints.
+    return {str(p): sha256_file(p) for p in inputs}
 
 
-def _outputs_intact(entry: dict[str, Any], run_dir: Path) -> bool:
+def _output_rel(p: Path | str, run_dir: Path) -> str:
+    """Manifest-free run-relative form of an output path, preserving nesting
+    (e.g. ``adapters/model.npz``). Absolute paths outside ``run_dir`` stay
+    absolute so ``run_dir / rel`` still resolves."""
+    path = Path(p)
+    if path.is_absolute():
+        try:
+            return str(path.relative_to(run_dir))
+        except ValueError:
+            return str(path)
+    return str(path)
+
+
+def _outputs_intact(entry: dict[str, Any], run_dir: Path, out_rel: list[str]) -> bool:
     outputs = entry.get("outputs")
     if not isinstance(outputs, dict) or not outputs:
+        return False
+    # A different requested output set means the recorded outputs no longer
+    # describe the work asked for; the stage must rerun.
+    if set(outputs) != set(out_rel):
         return False
     for rel_name, rec in outputs.items():
         src = run_dir / rel_name
@@ -193,18 +220,21 @@ def stage(run_dir: str | Path, name: str, inputs: list[str | Path], outputs: lis
 
     Yields ``should_run``: True when the stage must execute, False when it can
     be skipped because the previous run of ``name`` succeeded with identical
-    input fingerprints (sha256 per input file name) and every output listed
+    input fingerprints (sha256 keyed by full input path), the requested
+    output set matches the previously recorded one, and every output listed
     here is still present with a matching checksum.
 
     On completion the state entry records ``started_at``, ``finished_at``,
-    ``duration_seconds``, input fingerprints and output checksums. If the body
-    raises, or completes without producing/writing all ``outputs``, the stage
-    is marked ``failed`` with the reason; exceptions are re-raised. State is
-    persisted atomically to ``<run_dir>/state.json`` on every transition.
+    ``duration_seconds``, input fingerprints and output checksums (nested
+    run-relative paths are preserved). If the body raises, the stage is
+    marked ``failed`` and the exception is re-raised. If the body completes
+    without producing all ``outputs``, the stage is marked ``failed`` and
+    ``FileNotFoundError`` is raised. State is persisted atomically to
+    ``<run_dir>/state.json`` on every transition.
     """
     rdir = Path(run_dir)
     state_path = rdir / "state.json"
-    out_rel = [str(Path(p).name) if not Path(p).is_absolute() else str(Path(p).relative_to(rdir)) for p in outputs]
+    out_rel = [_output_rel(p, rdir) for p in outputs]
 
     fingerprints = _input_fingerprint(inputs)
     state = _load_state(state_path)
@@ -213,7 +243,7 @@ def stage(run_dir: str | Path, name: str, inputs: list[str | Path], outputs: lis
     should_run = not (
         entry.get("status") == "success"
         and entry.get("inputs") == fingerprints
-        and _outputs_intact(entry, rdir)
+        and _outputs_intact(entry, rdir, out_rel)
     )
 
     if should_run:
@@ -252,4 +282,7 @@ def stage(run_dir: str | Path, name: str, inputs: list[str | Path], outputs: lis
         raise
 
     missing = [rel for rel in out_rel if not (rdir / rel).is_file()]
-    _finish(f"missing outputs: {', '.join(missing)}" if missing else None)
+    if missing:
+        _finish(f"missing outputs: {', '.join(missing)}")
+        raise FileNotFoundError(f"Stage {name!r} did not produce outputs: {', '.join(missing)}")
+    _finish(None)
