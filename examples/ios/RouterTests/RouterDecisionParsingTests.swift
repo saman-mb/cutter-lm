@@ -49,6 +49,32 @@ final class RouterDecisionParsingTests: XCTestCase {
         XCTAssertEqual(decision.reply, "a { brace } inside")
     }
 
+    func testEscapedQuotesInsideStringsDoNotBreakExtraction() throws {
+        let raw = #"{"act": "chat", "intent": "answer", "reply": "she said \"hi\" loudly"}"#
+        let decision = try RouterDecisionParser.parse(raw)
+        let expected = "she said \"hi\" loudly"
+        XCTAssertEqual(decision.reply, expected)
+    }
+
+    func testBackslashBeforeClosingBraceDoesNotBreakExtraction() throws {
+        let raw = #"{"act": "chat", "intent": "answer", "reply": "path\\"} trailing"#
+        let decision = try RouterDecisionParser.parse(raw)
+        XCTAssertEqual(decision.reply, "path\\")
+    }
+
+    func testNestedBracesInsideStringsDoNotBreakExtraction() throws {
+        let raw = #"{"act": "command", "intent": "create_item", "reply": "{\"deep\": {\"key\": \"value\"}}"}"#
+        let decision = try RouterDecisionParser.parse(raw)
+        XCTAssertEqual(decision.reply, "{\"deep\": {\"key\": \"value\"}}")
+    }
+
+    func testTruncatedJSONObjectFailsInsteadOfHanging() {
+        let raw = """
+        {"act": "chat", "intent": "answer", "reply": "hel
+        """
+        XCTAssertThrowsError(try RouterDecisionParser.parse(raw))
+    }
+
     func testMissingActFails() {
         XCTAssertThrowsError(try RouterDecisionParser.parse(#"{"intent": "answer"}"#)) { error in
             guard case RouterParsingError.missingField("act") = error else {

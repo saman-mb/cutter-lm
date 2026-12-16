@@ -93,8 +93,7 @@ enum RouterDecisionParser {
         var depth = 0
         var inString = false
         var escaped = false
-        var index = start
-        while index < text.endIndex {
+        for index in text[start...].indices {
             let character = text[index]
             if escaped {
                 escaped = false
@@ -117,7 +116,6 @@ enum RouterDecisionParser {
                     return String(text[start...index])
                 }
             }
-            index = text.index(after: index)
         }
         // Unbalanced braces: hand the raw text back and let JSON decoding fail.
         return text
