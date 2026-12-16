@@ -159,7 +159,9 @@ def test_example_scenarios_categories_and_profile():
     assert rows[0]["student_system"] == student
 
     plain = sample_scenarios(count=2, seed=42, project=proj)
-    assert [r["id"] for r in plain] == ["example_00000", "example_00001"]
+    assert len({r["id"] for r in plain}) == 2
+    assert all(r["id"] == f"example_{r['content_id']}" for r in plain)
+    assert plain == sample_scenarios(count=3, seed=42, project=proj)[:2]
 
     with pytest.raises(ValueError, match="Unknown scenario categories"):
         sample_scenarios(count=1, seed=1, project=proj, categories=["not-a-category"])
