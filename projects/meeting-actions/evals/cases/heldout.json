@@ -1,0 +1,58 @@
+[
+  {
+    "id": "heldout_actions_vendor_call",
+    "category": "actions",
+    "user_text": "Vendor call: Igor will export last month's usage report by 2025-04-10, and Mei will chase the updated contract.",
+    "expected": {
+      "has_actions": true,
+      "actions": [
+        {
+          "task": "Export last month's usage report",
+          "owner": "Igor",
+          "due": "2025-04-10"
+        },
+        {
+          "task": "Chase the updated contract",
+          "owner": "Mei"
+        }
+      ]
+    },
+    "family_id": "multi_owner_actions"
+  },
+  {
+    "id": "heldout_no_actions_kickoff",
+    "category": "no_actions",
+    "user_text": "Project kickoff: we walked through the charter and introduced the stakeholders. No tasks were assigned.",
+    "expected": {
+      "has_actions": false,
+      "actions": []
+    },
+    "family_id": "no_commitments"
+  },
+  {
+    "id": "heldout_action_unowned",
+    "category": "actions",
+    "user_text": "Escalation review: the churn survey summary still needs to go out to the whole team, owner to be named later.",
+    "expected": {
+      "has_actions": true,
+      "actions": [
+        {
+          "task": "Send the churn survey summary to the team",
+          "owner": "unassigned"
+        }
+      ]
+    },
+    "family_id": "unassigned_owner"
+  },
+  {
+    "id": "heldout_decision_only",
+    "category": "no_actions",
+    "user_text": "Steering meeting: consensus reached that the mobile release slips to late April; no one took new work.",
+    "expected": {
+      "has_actions": false,
+      "actions": [],
+      "decision": "Slip the mobile release to late April"
+    },
+    "family_id": "decision_only"
+  }
+]

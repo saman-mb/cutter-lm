@@ -1,0 +1,115 @@
+[
+  {
+    "id": "heldout_grocery_farmstand",
+    "user_text": "Farmstand Produce | heirloom tomatoes 6.00 | basil 2.50 | total 8.50",
+    "category": "grocery",
+    "expected": {
+      "merchant": "Farmstand Produce",
+      "currency": "USD",
+      "total": 8.5,
+      "line_items": [
+        {
+          "name": "Heirloom tomatoes",
+          "price": 6.0
+        },
+        {
+          "name": "Basil",
+          "price": 2.5
+        }
+      ]
+    },
+    "family_id": "grocery_receipt"
+  },
+  {
+    "id": "heldout_rest_kitchen",
+    "user_text": "Lunch at Olive Kitchen: soup 7.00, sandwich 11.00, paid card 18.00 EUR",
+    "category": "restaurant",
+    "expected": {
+      "merchant": "Olive Kitchen",
+      "currency": "EUR",
+      "total": 18.0,
+      "line_items": [
+        {
+          "name": "Soup",
+          "price": 7.0
+        },
+        {
+          "name": "Sandwich",
+          "price": 11.0
+        }
+      ]
+    },
+    "family_id": "restaurant_receipt"
+  },
+  {
+    "id": "heldout_fuel_total",
+    "user_text": "Texaco #9 | 9.8 gal at 3.15 | 30.87",
+    "category": "fuel",
+    "expected": {
+      "merchant": "Texaco #9",
+      "currency": "USD",
+      "total": 30.87,
+      "line_items": [
+        {
+          "name": "Gasoline 9.8 gal",
+          "price": 30.87
+        }
+      ]
+    },
+    "family_id": "fuel_receipt"
+  },
+  {
+    "id": "heldout_pharmacy_wellness",
+    "user_text": "Wellness Corner | vitamin D 9.75 | throat lozenges 4.20 | TOTAL 13.95",
+    "category": "pharmacy",
+    "expected": {
+      "merchant": "Wellness Corner",
+      "currency": "USD",
+      "total": 13.95,
+      "line_items": [
+        {
+          "name": "Vitamin D",
+          "price": 9.75
+        },
+        {
+          "name": "Throat lozenges",
+          "price": 4.2
+        }
+      ]
+    },
+    "family_id": "pharmacy_receipt"
+  },
+  {
+    "id": "heldout_missing_torn",
+    "user_text": "SUNRISE MART | loyalty -1.00 applied | bottom half of receipt missing",
+    "category": "missing_total",
+    "expected": {
+      "merchant": "Sunrise Mart",
+      "currency": "USD",
+      "total": null
+    },
+    "family_id": "damaged_receipt"
+  },
+  {
+    "id": "heldout_grocery_nightly",
+    "user_text": "NightOwl Foods 2024-12-01 | instant noodles 1.85 | green tea 2.40 | total 4.25",
+    "category": "grocery",
+    "expected": {
+      "merchant": "NightOwl Foods",
+      "date": "2024-12-01",
+      "currency": "USD",
+      "total": 4.25,
+      "line_items": [
+        {
+          "name": "Instant noodles",
+          "price": 1.85
+        },
+        {
+          "name": "Green tea",
+          "price": 2.4
+        }
+      ]
+    },
+    "family_id": "grocery_receipt"
+  }
+]

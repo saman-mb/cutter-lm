@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["intent"],
+  "properties": {
+    "intent": {
+      "type": "string",
+      "enum": ["set_state", "query_state", "scene", "refuse"]
+    },
+    "device": {
+      "type": "string",
+      "enum": ["light", "thermostat", "lock", "speaker", "blind"]
+    },
+    "room": { "type": "string", "minLength": 1 },
+    "state": {
+      "type": "string",
+      "enum": ["on", "off", "lock", "unlock", "open", "close", "mute", "unmute"]
+    },
+    "temperature": { "type": "number", "minimum": 10, "maximum": 32 },
+    "scene": { "type": "string", "minLength": 1 },
+    "reply": { "type": "string" }
+  }
+}

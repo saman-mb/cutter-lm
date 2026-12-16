@@ -1,0 +1,79 @@
+[
+  {
+    "id": "heldout_spam_lottery",
+    "user_text": "You have been selected in a lottery you never entered, send bank details to collect",
+    "category": "spam",
+    "expected": {
+      "label": "spam",
+      "priority": "low",
+      "reply_needed": false
+    },
+    "family_id": "spam_bait"
+  },
+  {
+    "id": "heldout_spam_mfa",
+    "user_text": "IT helpdesk: re-enter your MFA code to keep mailbox access",
+    "category": "spam",
+    "expected": {
+      "label": "spam",
+      "priority": "low",
+      "reply_needed": false
+    },
+    "family_id": "spam_bait"
+  },
+  {
+    "id": "heldout_invoice_utilities",
+    "user_text": "Water utility bill for April, amount due before the end of the month",
+    "category": "invoice",
+    "expected": {
+      "label": "invoice",
+      "priority": "normal",
+      "reply_needed": true
+    },
+    "family_id": "billing"
+  },
+  {
+    "id": "heldout_urgent_release",
+    "user_text": "Release freeze lifted, deploy window closes tonight at midnight",
+    "category": "urgent",
+    "expected": {
+      "label": "urgent",
+      "priority": "high",
+      "reply_needed": true
+    },
+    "family_id": "deadline"
+  },
+  {
+    "id": "heldout_newsletter_weekly",
+    "user_text": "Weekly digest: top posts from the design community",
+    "category": "newsletter",
+    "expected": {
+      "label": "newsletter",
+      "priority": "low",
+      "reply_needed": false
+    },
+    "family_id": "digest"
+  },
+  {
+    "id": "heldout_personal_picnic",
+    "user_text": "Picnic in the park on Sunday, would love to see you there",
+    "category": "personal",
+    "expected": {
+      "label": "personal",
+      "priority": "normal",
+      "reply_needed": true
+    },
+    "family_id": "friends"
+  },
+  {
+    "id": "heldout_other_shipping",
+    "user_text": "Heads up, your parcel is out for delivery between 2 and 4 pm",
+    "category": "other",
+    "expected": {
+      "label": "other",
+      "priority": "low",
+      "reply_needed": false
+    },
+    "family_id": "logistics"
+  }
+]

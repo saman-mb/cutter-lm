@@ -1,0 +1,43 @@
+name: calendar-assistant
+kind: recipe
+
+models:
+  qwen3-0.6b:
+    base_model: Qwen/Qwen3-0.6B
+    preset: lora_0.6b_bf16
+  qwen3-1.7b:
+    base_model: Qwen/Qwen3-1.7B
+    preset: lora_1.7b_bf16
+
+teacher:
+  base_url: http://127.0.0.1:1235/v1
+  model: auto
+  temperature: 0.2
+  max_tokens: 192
+
+dataset:
+  schema_path: schema/output.schema.json
+  teacher_system_prompt: prompts/teacher_system.txt
+  student_system_prompt: prompts/student_system.txt
+  require_json: true
+  valid_ratio: 0.15
+
+export:
+  quantize_bits: 4
+  quantize_group_size: 64
+  keep_bf16_fused: false
+
+eval:
+  cwd: .
+  command: >-
+    echo 'wire up a model-backed scorer for {base_url} {model};
+    heldout cases live in evals/cases/heldout.json'
+  leakage_paths:
+    - evals/cases/*.json
+  leakage_jaccard_threshold: 0.8
+  metric_patterns:
+    pass_rate: "pass rate:\\s*([0-9]+\\.?[0-9]*)%"
+
+publish:
+  hf_repo_template: ""
+  private: true

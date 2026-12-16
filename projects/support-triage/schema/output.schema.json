@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["queue", "priority", "summary"],
+  "properties": {
+    "queue": {
+      "type": "string",
+      "enum": ["billing", "account", "technical", "shipping", "sales", "spam"]
+    },
+    "priority": { "type": "string", "enum": ["low", "normal", "high", "urgent"] },
+    "summary": { "type": "string", "minLength": 3 },
+    "needs_human": { "type": "boolean" }
+  }
+}

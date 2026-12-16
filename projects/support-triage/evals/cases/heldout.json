@@ -1,0 +1,74 @@
+[
+  {
+    "id": "heldout_billing_refund",
+    "user_text": "The annual plan renewal hit my card and I never agreed to it",
+    "category": "billing",
+    "expected": {
+      "queue": "billing",
+      "priority": "high",
+      "summary": "Unwanted annual renewal charge needs review and possible refund.",
+      "needs_human": true
+    },
+    "family_id": "billing_dispute"
+  },
+  {
+    "id": "heldout_tech_sync",
+    "user_text": "Mobile app keeps failing to sync my notes since the last update",
+    "category": "technical",
+    "expected": {
+      "queue": "technical",
+      "priority": "normal",
+      "summary": "Notes fail to sync on mobile after the latest update.",
+      "needs_human": true
+    },
+    "family_id": "technical_bug"
+  },
+  {
+    "id": "heldout_ship_return",
+    "user_text": "I want to send back the jacket, what is the return window?",
+    "category": "shipping",
+    "expected": {
+      "queue": "shipping",
+      "priority": "low",
+      "summary": "Customer asks about the return window for a jacket.",
+      "needs_human": false
+    },
+    "family_id": "shipping_return"
+  },
+  {
+    "id": "heldout_account_email",
+    "user_text": "Someone is using my email for signups, please lock the account",
+    "category": "account",
+    "expected": {
+      "queue": "account",
+      "priority": "urgent",
+      "summary": "Possible account takeover, customer requests immediate lock.",
+      "needs_human": true
+    },
+    "family_id": "account_security"
+  },
+  {
+    "id": "heldout_outage_api",
+    "user_text": "All API requests from our integration are timing out",
+    "category": "outage",
+    "expected": {
+      "queue": "technical",
+      "priority": "urgent",
+      "summary": "Integration API requests timing out workspace-wide.",
+      "needs_human": true
+    },
+    "family_id": "service_outage"
+  },
+  {
+    "id": "heldout_spam_crypto",
+    "user_text": "Double your bitcoin within a week guaranteed, message this number",
+    "category": "spam",
+    "expected": {
+      "queue": "spam",
+      "priority": "low",
+      "summary": "Unsolicited cryptocurrency investment spam.",
+      "needs_human": false
+    },
+    "family_id": "marketing_spam"
+  }
+]
