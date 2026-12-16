@@ -4,8 +4,16 @@
 more delivery formats. Exports are transactional: everything is built into a
 temporary staging directory (`.export-staging-*` sibling of the final output
 directories) and promoted into place only after **every** requested format
-succeeds. BF16 fused weights are retained until all formats succeed, and a
-failure anywhere leaves the previous valid export untouched.
+succeeds. Promotion covers the whole batch: every output directory that will be
+replaced — plus `run.json` — is first moved into a unique rollback directory
+(`.export-rollback-*`), and those backups are only deleted once the entire
+batch, including the new `run.json`, is in place. If promotion or the
+`run.json` replacement fails at any point, previously promoted outputs are
+removed, all backups are restored, and the previous exports and run metadata
+survive byte-exactly; unrelated `*.old` files in the run directory are never
+touched. If a restore itself fails, the affected backup is preserved in the
+rollback directory and its path is reported on stderr for manual recovery.
+BF16 fused weights are retained until all formats succeed.
 
 ## API
 
@@ -64,16 +72,21 @@ Each export directory contains a versioned `manifest.json`
   `chat_template` when available),
 - verification status (below).
 
-## Verification (opt-in)
+## Gateway smoke test (opt-in)
 
 Verification calls a configured OpenAI-compatible **gateway** (`/chat/completions`)
 for each exported format that has an explicit entry in `verify.model_map`.
 There is no raw local engine inference: `mlx_lm.generate` and `llama-cli` are
 never invoked.
 
-A manifest is only marked `"verified": true` when the gateway returned real,
-non-empty output for the mapped model. Every other outcome stays
-`"verified": false` with a `verification.reason`, for example:
+The check is a **gateway smoke test**, not artifact verification: a nonempty
+reply only proves that the gateway endpoint answered for the mapped model id.
+Artifact identity is never inferred from that, so the manifest records
+`verification.status: "gateway_smoke_test"` (with `artifact_verified: false`)
+and `"verified": false`. `"verified": true` requires artifact-specific
+evidence (e.g. a checksum comparison against the exported build), which this
+pipeline does not yet produce. Every other outcome stays `"verified": false`
+with a `verification.reason`, for example:
 
 - `verification_disabled` — `export.verify.enabled` is not set,
 - `no_gateway_model_mapping` — no explicit `model_map` entry for the format,
@@ -81,7 +94,7 @@ non-empty output for the mapped model. Every other outcome stays
 - `gateway_error: <detail>` — the gateway call failed,
 - `empty_gateway_response` — the gateway returned no usable content.
 
-Verification failure never fails an otherwise valid export.
+A failed smoke test never fails an otherwise valid export.
 
 ## Pinned tools & prerequisites
 
@@ -107,8 +120,11 @@ Verification failure never fails an otherwise valid export.
 - Only one run is exported per invocation; there is no batched/parallel export.
 - The F16 GGUF intermediate lives in the staging directory and is discarded on
   success; only the quantized `.gguf` is promoted.
-- Gateway verification sends a single short prompt per format; it validates
-  gateway availability and model mapping, not model quality (quality gates live
-  in `core/quality` and `core/eval`).
+- The gateway check sends a single short prompt per format; it validates
+  gateway availability and model mapping only — not artifact identity and not
+  model quality (quality gates live in `core/quality` and `core/eval`).
+- Rollback restores the previous state of every promoted target and
+  `run.json`; if restoring a target fails, its backup is preserved in the
+  `.export-rollback-*` directory and the path is reported on stderr.
 - Tests are mock-only (`tests/test_export_formats.py`); they never install,
   download, or run inference.

@@ -10,6 +10,7 @@ untouched. See docs/exports.md for pinned tools and prerequisites.
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -18,9 +19,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
-from datetime import datetime, timezone
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any
 
 from core.config import ProjectConfig
 from core.export import gguf as gguf_export
@@ -43,7 +45,7 @@ _TOKENIZER_FILENAMES = {
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _sha256_file(path: Path) -> str:
@@ -160,20 +162,27 @@ def _export_meta(
     return out
 
 
-def _promote(staged: Path, target: Path) -> None:
-    """Atomically replace target with staged, restoring the old target on failure."""
-    backup = target.parent / (target.name + ".old")
-    if backup.exists():
-        shutil.rmtree(backup)
-    if target.exists():
-        target.rename(backup)
-    try:
-        staged.rename(target)
-    except OSError:
-        if backup.exists() and not target.exists():
-            backup.rename(target)
-        raise
-    shutil.rmtree(backup, ignore_errors=True)
+def _rollback_batch(batch: list[tuple[Path, Path | None]]) -> list[Path]:
+    """Undo a partial batch promotion: remove newly promoted content, restore backups.
+
+    ``batch`` holds (original_path, backup_path_or_None) pairs. Entries with a
+    backup are put back in place; entries without one only existed after the
+    batch started and are removed. Returns the backups that could not be
+    restored -- those must be preserved for manual recovery, never deleted.
+    """
+    orphans: list[Path] = []
+    for original, backup in reversed(batch):
+        try:
+            if original.is_dir() and not original.is_symlink():
+                shutil.rmtree(original)
+            elif original.exists() or original.is_symlink():
+                original.unlink()
+            if backup is not None:
+                backup.rename(original)
+        except OSError:
+            if backup is not None:
+                orphans.append(backup)
+    return orphans
 
 
 def _quantize_format(
@@ -231,10 +240,11 @@ def _chat_completion_via_gateway(
 
 
 def _verify_export(project: ProjectConfig, fmt: str) -> dict[str, Any]:
-    """Opt-in verification through a configured gateway; requires an explicit model mapping.
+    """Opt-in gateway smoke test; requires an explicit model mapping.
 
-    Returns a status dict; 'verified' is only produced when the gateway returned
-    real, non-empty output for the mapped model.
+    Returns a status dict. A nonempty gateway reply is recorded as
+    'gateway_smoke_test'; artifact identity is never inferred from it, so no
+    status here counts as artifact verification.
     """
     verify_cfg = project.export_cfg.get("verify") or {}
     if not verify_cfg.get("enabled", False):
@@ -249,15 +259,20 @@ def _verify_export(project: ProjectConfig, fmt: str) -> dict[str, Any]:
     prompt = str(verify_cfg.get("prompt", DEFAULT_VERIFY_PROMPT))
     try:
         reply = _chat_completion_via_gateway(base_url, api_key, gateway_model, prompt)
-    except Exception as exc:  # gateway unreachable/error must not fail a valid export
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
+        # A gateway transport/protocol error must not fail a valid export.
         return {"status": "unverified", "reason": f"gateway_error: {exc}"}
     if not reply.strip():
         return {"status": "unverified", "reason": "empty_gateway_response"}
+    # A nonempty reply only proves the gateway endpoint answered for the mapped
+    # model id. Artifact identity is not inferred from that, so this is recorded
+    # as a smoke test and never as an artifact-verification claim.
     return {
-        "status": "verified",
+        "status": "gateway_smoke_test",
         "gateway_model": gateway_model,
         "verified_at": _utc_now_iso(),
         "response_chars": len(reply.strip()),
+        "artifact_verified": False,
     }
 
 
@@ -265,7 +280,9 @@ def _record_verification(target_dir: Path, result: dict[str, Any]) -> None:
     manifest_path = target_dir / "manifest.json"
     manifest = json.loads(manifest_path.read_text())
     manifest["verification"] = result
-    manifest["verified"] = result.get("status") == "verified"
+    # "verified" requires artifact-specific evidence (e.g. checksum comparison
+    # against the exported build); a gateway smoke test never sets it.
+    manifest["verified"] = bool(result.get("artifact_verified", False))
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
 
@@ -283,8 +300,11 @@ def fuse_and_quantize(
     convert_hf_to_gguf.py + llama-quantize Q4_K_M). With formats=None the default
     is taken from export.formats or derived from export.quantize_bits (legacy
     behavior). All outputs are staged in a temporary sibling directory and
-    promoted only after every format succeeds; previous valid outputs are
-    preserved on failure. Returns the primary export directory.
+    promoted only after every format succeeds; promotion is a single batch --
+    targets and run.json are backed up into a unique rollback directory until
+    the whole batch (including run.json) is in place, and any failure restores
+    the previous outputs and metadata exactly. Returns the primary export
+    directory.
     """
     run_dir = project.resolve_run_dir(run_id)
     meta = json.loads((run_dir / "run.json").read_text())
@@ -338,23 +358,52 @@ def fuse_and_quantize(
             )
             print(f"[fuse] staged {fmt} -> {staged} (manifest={manifest_path})")
 
-        # Every format succeeded in staging; promote them into place.
-        for fmt in requested:
-            _promote(stage_root / _output_dir_name(fmt), targets[fmt])
-            print(f"[fuse] promoted {fmt} -> {targets[fmt]}")
+        # Promote the whole batch transactionally: back up every path that will
+        # be replaced (each target plus run.json) into a unique rollback
+        # directory first, then move the staged outputs and new run.json into
+        # place. Backups are only deleted once the entire batch succeeded; any
+        # failure restores the previous state exactly.
+        placements: list[tuple[Path, Path]] = [
+            (targets[fmt], stage_root / _output_dir_name(fmt)) for fmt in requested
+        ]
         if keep_bf16:
-            _promote(bf16_dir, run_dir / "fused-bf16")
-
-        verification = {fmt: _verify_export(project, fmt) for fmt in requested}
-        for fmt in requested:
-            _record_verification(targets[fmt], verification[fmt])
-
+            placements.append((run_dir / "fused-bf16", bf16_dir))
+        run_json = run_dir / "run.json"
         meta["export_formats"] = requested
         meta["exports"] = {fmt: str(targets[fmt]) for fmt in requested}
-        meta["verification"] = verification
-        meta["fused_model_dir"] = str(primary)
-        meta["manifest_path"] = str(primary / "manifest.json")
-        (run_dir / "run.json").write_text(json.dumps(meta, indent=2) + "\n")
+
+        rollback_dir = Path(tempfile.mkdtemp(prefix=".export-rollback-", dir=run_dir))
+        batch: list[tuple[Path, Path | None]] = []
+        try:
+            for original, _staged in [*placements, (run_json, None)]:
+                if original.exists():
+                    backup = rollback_dir / original.name
+                    original.rename(backup)
+                    batch.append((original, backup))
+                else:
+                    batch.append((original, None))
+            for original, staged in placements:
+                staged.rename(original)
+                print(f"[fuse] promoted -> {original}")
+            meta["verification"] = {fmt: _verify_export(project, fmt) for fmt in requested}
+            for fmt in requested:
+                _record_verification(targets[fmt], meta["verification"][fmt])
+            meta["fused_model_dir"] = str(primary)
+            meta["manifest_path"] = str(primary / "manifest.json")
+            meta_text = json.dumps(meta, indent=2) + "\n"
+            run_json.write_text(meta_text)
+        except BaseException:
+            orphans = _rollback_batch(batch)
+            if orphans:
+                print(
+                    f"[fuse] WARNING: restore failed for {orphans}; backups preserved "
+                    f"in {rollback_dir} for manual recovery",
+                    file=sys.stderr,
+                )
+            else:
+                shutil.rmtree(rollback_dir, ignore_errors=True)
+            raise
+        shutil.rmtree(rollback_dir, ignore_errors=True)
         print(f"[fuse] ready: {primary} (manifest={primary / 'manifest.json'})")
         return primary
     finally:

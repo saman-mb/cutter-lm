@@ -94,6 +94,39 @@ def _read_manifest(directory: Path) -> dict:
     return json.loads((directory / "manifest.json").read_text())
 
 
+def _snapshot(directory: Path) -> dict[str, str]:
+    """Relative-path -> content map so tests can assert a directory survived byte-exact."""
+    return {
+        str(p.relative_to(directory)): p.read_text()
+        for p in sorted(directory.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _fail_renames_when(env, predicate) -> None:
+    """Make Path.rename raise OSError whenever predicate(src, dst) holds."""
+    real_rename = Path.rename
+
+    def fake_rename(self, target):
+        if predicate(self, Path(target)):
+            raise OSError(18, "simulated rename failure", str(self))
+        return real_rename(self, target)
+
+    env.monkeypatch.setattr(Path, "rename", fake_rename)
+
+
+def _fail_write_when(env, predicate) -> None:
+    """Make Path.write_text raise OSError whenever predicate(path) holds."""
+    real_write_text = Path.write_text
+
+    def fake_write_text(self, data, *args, **kwargs):
+        if predicate(self):
+            raise OSError(28, "simulated write failure", str(self))
+        return real_write_text(self, data, *args, **kwargs)
+
+    env.monkeypatch.setattr(Path, "write_text", fake_write_text)
+
+
 def _assert_no_engine_inference(calls: list[list[str]]) -> None:
     for argv in calls:
         joined = " ".join(argv)
@@ -211,6 +244,101 @@ def test_reexport_replaces_previous_valid_output_atomically(env):
     assert not list(env.run_dir.glob("*.old"))
 
 
+def test_promotion_failure_rolls_back_whole_batch(env):
+    """A failure promoting the second format must restore the entire batch."""
+    stale4 = env.run_dir / "fused-4bit"
+    stale4.mkdir()
+    (stale4 / "sentinel").write_text("previous valid 4bit")
+    (stale4 / "manifest.json").write_text(json.dumps({"manifest_version": 2, "format": "mlx4"}))
+    stale8 = env.run_dir / "fused-8bit"
+    stale8.mkdir()
+    (stale8 / "sentinel").write_text("previous valid 8bit")
+    # An unrelated .old directory must never be touched by rollback logic.
+    unrelated_old = env.run_dir / "fused-4bit.old"
+    unrelated_old.mkdir()
+    (unrelated_old / "keep").write_text("unrelated backup")
+    old_run_json = (env.run_dir / "run.json").read_text()
+
+    _install_fake_subprocess(env.monkeypatch)
+    fail_dst = env.run_dir / "fused-8bit"
+    _fail_renames_when(
+        env,
+        lambda src, dst: dst == fail_dst and ".export-staging-" in str(src),
+    )
+
+    with pytest.raises(OSError):
+        fuse_and_quantize(env.project, "r1", formats=["mlx4", "mlx8"])
+
+    # Every previous export and the run metadata survive byte-exactly.
+    assert _snapshot(stale4) == {
+        "sentinel": "previous valid 4bit",
+        "manifest.json": json.dumps({"manifest_version": 2, "format": "mlx4"}),
+    }
+    assert (stale8 / "sentinel").read_text() == "previous valid 8bit"
+    assert (env.run_dir / "run.json").read_text() == old_run_json
+    assert (unrelated_old / "keep").read_text() == "unrelated backup"
+    # Newly promoted content is removed; staging and rollback dirs are cleaned up.
+    assert not list(env.run_dir.glob(".export-staging-*"))
+    assert not list(env.run_dir.glob(".export-rollback-*"))
+
+
+def test_run_json_replacement_failure_restores_previous_metadata(env):
+    """A failure while replacing run.json must roll back the promoted formats too."""
+    stale4 = env.run_dir / "fused-4bit"
+    stale4.mkdir()
+    (stale4 / "sentinel").write_text("previous valid 4bit")
+    old_run_json = (env.run_dir / "run.json").read_text()
+
+    _install_fake_subprocess(env.monkeypatch)
+    run_json = env.run_dir / "run.json"
+    _fail_write_when(env, lambda p: p == run_json)
+
+    with pytest.raises(OSError):
+        fuse_and_quantize(env.project, "r1", formats=["mlx4", "mlx8"])
+
+    assert (env.run_dir / "run.json").read_text() == old_run_json
+    assert (stale4 / "sentinel").read_text() == "previous valid 4bit"
+    assert not (stale4 / "manifest.json").exists()
+    assert not (env.run_dir / "fused-8bit").exists()
+    assert not list(env.run_dir.glob(".export-staging-*"))
+    assert not list(env.run_dir.glob(".export-rollback-*"))
+
+
+def test_failed_restore_preserves_backups_for_recovery(env):
+    """If restoring a target itself fails, its backup must be preserved, not deleted."""
+    stale4 = env.run_dir / "fused-4bit"
+    stale4.mkdir()
+    (stale4 / "sentinel").write_text("previous valid 4bit")
+    stale8 = env.run_dir / "fused-8bit"
+    stale8.mkdir()
+    (stale8 / "sentinel").write_text("previous valid 8bit")
+    old_run_json = (env.run_dir / "run.json").read_text()
+
+    _install_fake_subprocess(env.monkeypatch)
+
+    def fail(src: Path, dst: Path) -> bool:
+        # Second-format promotion fails ...
+        promote_fails = ".export-staging-" in str(src) and dst == env.run_dir / "fused-8bit"
+        # ... and restoring the fused-4bit backup also fails.
+        restore_fails = ".export-rollback-" in str(src) and dst == stale4
+        return promote_fails or restore_fails
+
+    _fail_renames_when(env, fail)
+
+    with pytest.raises(OSError):
+        fuse_and_quantize(env.project, "r1", formats=["mlx4", "mlx8"])
+
+    # Targets whose restore succeeded are back in place ...
+    assert (stale8 / "sentinel").read_text() == "previous valid 8bit"
+    assert (env.run_dir / "run.json").read_text() == old_run_json
+    # ... the un-restorable target's backup survives in the preserved rollback dir.
+    assert not stale4.exists()
+    rollback_dirs = list(env.run_dir.glob(".export-rollback-*"))
+    assert len(rollback_dirs) == 1
+    preserved = rollback_dirs[0] / "fused-4bit" / "sentinel"
+    assert preserved.read_text() == "previous valid 4bit"
+
+
 def _enable_gateway_verify(project: ProjectConfig) -> None:
     project.export_cfg["verify"] = {
         "enabled": True,
@@ -221,7 +349,7 @@ def _enable_gateway_verify(project: ProjectConfig) -> None:
     }
 
 
-def test_verification_marks_verified_only_with_real_gateway_output(env):
+def test_gateway_reply_is_labeled_smoke_test_not_artifact_verification(env):
     _install_fake_subprocess(env.monkeypatch)
     _enable_gateway_verify(env.project)
     env.monkeypatch.setenv("TEST_GATEWAY_KEY", "secret")
@@ -237,9 +365,12 @@ def test_verification_marks_verified_only_with_real_gateway_output(env):
 
     assert seen == [("demo-mlx4-gateway", "Reply with OK.")]
     manifest = _read_manifest(env.run_dir / "fused-4bit")
-    assert manifest["verified"] is True
-    assert manifest["verification"]["status"] == "verified"
+    # A nonempty gateway reply only proves the gateway endpoint answered; it is
+    # recorded as a smoke test and never as an artifact-verification claim.
+    assert manifest["verified"] is False
+    assert manifest["verification"]["status"] == "gateway_smoke_test"
     assert manifest["verification"]["gateway_model"] == "demo-mlx4-gateway"
+    assert manifest["verification"]["artifact_verified"] is False
 
 
 def test_verification_never_marks_verified_without_successful_output(env):
